@@ -1,3 +1,19 @@
+## v0.12.2 – 2026-11-30
+
+### Features
+
+- Added each process's share of the GPU power to POWER in the process list, split by GPU time; sorting and the `power:` filter use the sum (#150)
+- Added `macmon_process_gpu_power_watts`, the GPU power share, to `serve --processes`; `macmon_process_power_watts` stays CPU power (#150)
+
+### Fixes
+
+- Fixed `serve --install` and `serve --install --agent` ignoring `-i`: the service always sampled every 1000 ms (#152)
+- Fixed a process's GPU% dropping to 0 or spiking for one sample when its GPU clients changed (#150)
+
+**Full Changelog**: https://github.com/vladkens/macmon/compare/v0.12.1...v0.12.2
+
+---
+
 ## v0.12.1 – 2026-11-23
 
 ### Features
