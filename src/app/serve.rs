@@ -13,8 +13,8 @@ use std::time::Duration;
 use macmon::sources::WithError;
 use macmon::{Metrics, SocInfo};
 
-use crate::metrics_to_json_value;
 use crate::procs::ProcInfo;
+use crate::{DEFAULT_INTERVAL, metrics_to_json_value};
 
 /// The last sample: the metrics and the processes of `--processes`, together so that one scrape
 /// never mixes two samples.
@@ -343,9 +343,21 @@ pub fn run(host: &str, port: u16, shared: SharedMetrics, soc: Arc<SocInfo>) -> W
 
 // MARK: launchd
 
-fn plist_text(bin: &str, host: &str, port: u16, procs: Option<&str>, user: Option<&str>) -> String {
+/// `--interval` goes in only when it isn't the default, so a default install writes the same plist
+/// as before.
+fn plist_text(
+  bin: &str,
+  host: &str,
+  port: u16,
+  interval: u32,
+  procs: Option<&str>,
+  user: Option<&str>,
+) -> String {
   let bin = escape_xml(bin);
   let host_xml = escape_xml(host);
+  let interval = (interval != DEFAULT_INTERVAL)
+    .then(|| format!("    <string>--interval</string>\n    <string>{interval}</string>\n"));
+  let interval = interval.unwrap_or_default();
   let procs = procs.map(escape_xml);
   let procs =
     procs.map(|x| format!("    <string>--processes</string>\n    <string>{x}</string>\n"));
@@ -369,7 +381,7 @@ fn plist_text(bin: &str, host: &str, port: u16, procs: Option<&str>, user: Optio
     <string>{host_xml}</string>
     <string>--port</string>
     <string>{port}</string>
-{procs}  </array>
+{interval}{procs}  </array>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
@@ -422,7 +434,7 @@ fn remove_agent(uid: u32, home: &str) -> std::io::Result<bool> {
   Ok(found)
 }
 
-pub fn install_agent(host: &str, port: u16, procs: Option<&str>) -> WithError<()> {
+pub fn install_agent(host: &str, port: u16, interval: u32, procs: Option<&str>) -> WithError<()> {
   if is_root() {
     return Err("the macmon agent belongs to your user, run without sudo".into());
   }
@@ -437,7 +449,7 @@ pub fn install_agent(host: &str, port: u16, procs: Option<&str>) -> WithError<()
   let path = agent_path(&home);
 
   let bin = std::env::current_exe()?;
-  let plist = plist_text(&bin.to_string_lossy(), host, port, procs, None);
+  let plist = plist_text(&bin.to_string_lossy(), host, port, interval, procs, None);
 
   std::fs::create_dir_all(format!("{home}/Library/LaunchAgents"))?;
   remove_agent(unsafe { libc::getuid() }, &home)?;
@@ -450,7 +462,7 @@ pub fn install_agent(host: &str, port: u16, procs: Option<&str>) -> WithError<()
   Ok(())
 }
 
-pub fn install_daemon(host: &str, port: u16, procs: Option<&str>) -> WithError<()> {
+pub fn install_daemon(host: &str, port: u16, interval: u32, procs: Option<&str>) -> WithError<()> {
   if !is_root() {
     return Err("installing needs sudo, or --agent to start at login without it".into());
   }
@@ -460,7 +472,7 @@ pub fn install_daemon(host: &str, port: u16, procs: Option<&str>) -> WithError<(
   };
 
   let bin = std::env::current_exe()?;
-  let plist = plist_text(&bin.to_string_lossy(), host, port, procs, Some(&user));
+  let plist = plist_text(&bin.to_string_lossy(), host, port, interval, procs, Some(&user));
   std::fs::write(DAEMON_PATH, plist)?;
 
   let _ = Command::new("launchctl").args(["bootout", DAEMON_TARGET]).output();
@@ -784,7 +796,8 @@ mod tests {
 
   #[test]
   fn agent_plist_stays_the_same() {
-    assert_eq!(plist_text("/opt/homebrew/bin/macmon", "0.0.0.0", 9090, None, None), AGENT_PLIST);
+    let plist = plist_text("/opt/homebrew/bin/macmon", "0.0.0.0", 9090, 1000, None, None);
+    assert_eq!(plist, AGENT_PLIST);
   }
 
   #[test]
@@ -792,7 +805,7 @@ mod tests {
     let user = "  <key>UserName</key>\n  <string>a&amp;b</string>\n";
     let expected = AGENT_PLIST.replace("</dict>", &format!("{user}</dict>"));
     assert_eq!(
-      plist_text("/opt/homebrew/bin/macmon", "0.0.0.0", 9090, None, Some("a&b")),
+      plist_text("/opt/homebrew/bin/macmon", "0.0.0.0", 9090, 1000, None, Some("a&b")),
       expected
     );
   }
@@ -801,7 +814,16 @@ mod tests {
   fn plist_keeps_the_process_query() {
     let procs = "    <string>--processes</string>\n    <string>gpu:&gt;0</string>\n";
     let expected = AGENT_PLIST.replace("  </array>", &format!("{procs}  </array>"));
-    let plist = plist_text("/opt/homebrew/bin/macmon", "0.0.0.0", 9090, Some("gpu:>0"), None);
+    let plist = plist_text("/opt/homebrew/bin/macmon", "0.0.0.0", 9090, 1000, Some("gpu:>0"), None);
+    assert_eq!(plist, expected);
+  }
+
+  #[test]
+  fn plist_keeps_the_interval() {
+    let interval = "    <string>--interval</string>\n    <string>5000</string>\n";
+    let procs = "    <string>--processes</string>\n    <string>llama</string>\n";
+    let expected = AGENT_PLIST.replace("  </array>", &format!("{interval}{procs}  </array>"));
+    let plist = plist_text("/opt/homebrew/bin/macmon", "0.0.0.0", 9090, 5000, Some("llama"), None);
     assert_eq!(plist, expected);
   }
 

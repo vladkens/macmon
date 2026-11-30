@@ -145,6 +145,7 @@ To start `macmon serve` at boot, with nobody logged in, and keep it running:
 sudo macmon serve --install                   # install and start (default port 9090)
 sudo macmon serve --port 8080 --install       # with custom port
 sudo macmon serve --host 127.0.0.1 --install  # listen on localhost only
+sudo macmon serve -i 5000 --install           # sample every 5 s, e.g. the scrape interval
 sudo macmon serve --uninstall                 # stop and remove
 ```
 
@@ -153,7 +154,7 @@ sudo macmon serve --uninstall                 # stop and remove
 To start at login instead, without sudo:
 
 ```sh
-macmon serve --install --agent  # install and start (takes --host and --port too)
+macmon serve --install --agent  # install and start (takes --host, --port and -i too)
 macmon serve --uninstall        # stop and remove
 ```
 
