@@ -159,9 +159,12 @@ struct Cli {
   command: Option<Commands>,
 
   /// Update interval in milliseconds
-  #[arg(short, long, global = true, default_value_t = 1000)]
+  #[arg(short, long, global = true, default_value_t = DEFAULT_INTERVAL)]
   interval: u32,
 }
+
+/// Update interval in milliseconds without `--interval`.
+const DEFAULT_INTERVAL: u32 = 1000;
 
 /// A `--processes` query without a word that has a known key and a bad value, which the filter
 /// would leave out, so that `gpu:>oops` exports every process.
@@ -333,11 +336,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     Some(Commands::Serve { host, port, install, uninstall, agent, processes }) => {
       if *install && *agent {
-        return serve::install_agent(host, *port, processes.as_deref());
+        return serve::install_agent(host, *port, args.interval, processes.as_deref());
       }
 
       if *install {
-        return serve::install_daemon(host, *port, processes.as_deref());
+        return serve::install_daemon(host, *port, args.interval, processes.as_deref());
       }
 
       if *uninstall {
