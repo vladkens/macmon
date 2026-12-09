@@ -362,6 +362,7 @@ pub(super) mod tests {
       pid,
       name: "WindowServer".into(),
       path: "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer".into(),
+      app: None,
       user: "_windowserver".into(),
       cpu_pct: 0.0,
       cpu_time_ns: 0,

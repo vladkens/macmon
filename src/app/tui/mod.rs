@@ -775,6 +775,7 @@ mod tests {
       pid,
       name: name.to_string(),
       path: String::new(),
+      app: None,
       user: "root".to_string(),
       cpu_pct: 12.5,
       cpu_time_ns: 0,
@@ -803,6 +804,10 @@ mod tests {
       pid,
       name: name.to_string(),
       path: path(name),
+      app: match name {
+        "launchd" | "WindowServer" => None,
+        _ => Some(name.to_string()),
+      },
       user: if pid < 100 { "root" } else { "vlad" }.to_string(),
       cpu_pct: cpu,
       cpu_time_ns: secs * 1_000_000_000,
@@ -910,6 +915,7 @@ mod tests {
         pid,
         name: name.to_string(),
         path: String::new(),
+        app: None,
         user: user.to_string(),
         cpu_pct: cpu,
         cpu_time_ns: mins * 60_000_000_000,
@@ -1238,7 +1244,7 @@ mod tests {
 
   #[test]
   fn click_on_header_sorts_and_again_reverses() {
-    use ProcSort::*;
+    use ProcSort::{Mem, Pid, Time};
     let file = TempConfig::new("click_on_header_sorts_and_again_reverses");
     let mut app = with_procs(saving_app(&file), varied_procs());
     let header = |app: &mut App| proc_row(&render_buffer(app, 200, 50), 1);
@@ -1536,7 +1542,7 @@ mod tests {
       let buf = render_buffer(app, 200, 50);
       assert_eq!(app.layout(buf.area).boxes.len(), boxes, "vm {vm}");
       let words = proc_row(&buf, 2).split_whitespace().map(str::to_string).collect::<Vec<_>>();
-      assert_eq!((words[2].as_str(), words[8].as_str()), ("WindowServer", power));
+      assert_eq!((words[2].as_str(), words[9].as_str()), ("WindowServer", power));
       assert_eq!(row(&buf, 49).contains("POWER: own processes only"), note);
     }
   }
@@ -1688,17 +1694,19 @@ mod tests {
     assert!(title.starts_with("╭─ proc 3 ─ / filter ─ sort ───"), "{title}");
     let header = proc_row(&buf, 1);
     assert!(header.starts_with("│   PID NAME "), "{header}");
+    assert!(header.contains("APP"), "{header}");
     assert!(header.ends_with(" TIME CPU% ↓    MEM   GPU%   POWER │"), "{header}");
 
     // sorted by CPU, descending; numbers right-aligned, a dash for a missing power reading
     let words = |y| proc_row(&buf, y).split_whitespace().map(str::to_string).collect::<Vec<_>>();
     assert_eq!(
       words(2),
-      ["│", "631", "WindowServer", "vlad", "2d05h", "25.0", "300M", "40.0", "1.50W", "│"]
+      ["│", "631", "WindowServer", "—", "vlad", "2d05h", "25.0", "300M", "40.0", "1.50W", "│"]
     );
-    let safari = ["│", "2301", "Safari", "vlad", "12:34.00", "12.0", "1.5G", "5.0", "0.80W", "│"];
+    let safari =
+      ["│", "2301", "Safari", "Safari", "vlad", "12:34.00", "12.0", "1.5G", "5.0", "0.80W", "│"];
     assert_eq!(words(3), safari);
-    let launchd = ["│", "1", "launchd", "root", "3:25:07", "0.0", "20M", "0.0", "-", "│"];
+    let launchd = ["│", "1", "launchd", "—", "root", "3:25:07", "0.0", "20M", "0.0", "-", "│"];
     assert_eq!(words(4), launchd);
     let window_server = proc_row(&buf, 2);
     assert!(window_server.ends_with("   2d05h   25.0   300M   40.0   1.50W │"), "{window_server}");
@@ -1706,6 +1714,36 @@ mod tests {
     // load values on the gradient
     let cpu = x_of(&proc_row(&buf, 2), "25.0");
     assert_eq!(buf[(cpu, PROC_Y + 2)].fg, gradient(0.25));
+  }
+
+  #[test]
+  fn webkit_rows_show_and_sort_by_the_responsible_app() {
+    let template = test_procs()[0].clone();
+    let webkit = |pid, app: &str, cpu_pct| ProcInfo {
+      pid,
+      name: "com.apple.WebKit.WebContent".into(),
+      path: "/System/Library/Frameworks/WebKit.framework/WebContent".into(),
+      app: Some(app.into()),
+      cpu_pct,
+      ..template.clone()
+    };
+    let mut app =
+      app_with_procs(vec![webkit(19728, "Readwise Reader", 80.0), webkit(2793, "Muse", 10.0)]);
+
+    let before = render_buffer(&mut app, 200, 50);
+    assert!(proc_row(&before, 1).contains("APP"));
+    assert!(proc_row(&before, 2).contains("Readwise Reader"));
+    assert!(proc_row(&before, 2).contains("com.apple.WebKit.WebContent"));
+
+    // From CPU, seven `s` presses reach APP. Its default order is ascending by app name.
+    for _ in 0..7 {
+      assert!(app.handle_key(key('s')).is_continue());
+    }
+    let after = render_buffer(&mut app, 200, 50);
+    assert!(proc_row(&after, 1).contains("APP ↑"));
+    assert!(proc_row(&after, 2).contains("Muse"));
+    assert!(proc_row(&after, 2).contains("com.apple.WebKit.WebContent"));
+    assert!(proc_row(&after, 3).contains("Readwise Reader"));
   }
 
   #[test]

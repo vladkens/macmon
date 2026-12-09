@@ -45,9 +45,10 @@ const GROUPS_MIN_ROWS: u16 = 3;
 
 /// Columns of the process table in display order: one per sort key, so each header sorts by its
 /// own column.
-const COLUMNS: [ProcSort; 8] = [
+const COLUMNS: [ProcSort; 9] = [
   ProcSort::Pid,
   ProcSort::Name,
+  ProcSort::App,
   ProcSort::User,
   ProcSort::Time,
   ProcSort::Cpu,
@@ -58,9 +59,10 @@ const COLUMNS: [ProcSort; 8] = [
 
 /// Columns dropped (in this order) when the table is too narrow, each while NAME would get fewer
 /// cells than the given width; PID, NAME and the sorted column always stay.
-const DROP_ORDER: [(ProcSort, u16); 6] = [
+const DROP_ORDER: [(ProcSort, u16); 7] = [
   (ProcSort::Time, NAME_USER_WIDTH),
   (ProcSort::User, NAME_USER_WIDTH),
+  (ProcSort::App, NAME_USER_WIDTH),
   (ProcSort::Power, NAME_MIN_WIDTH),
   (ProcSort::Gpu, NAME_MIN_WIDTH),
   (ProcSort::Mem, NAME_MIN_WIDTH),
@@ -73,6 +75,7 @@ impl ProcSort {
     match self {
       Self::Pid => "PID",
       Self::Name => "NAME",
+      Self::App => "APP",
       Self::User => "USER",
       Self::Cpu => "CPU%",
       Self::Time => "TIME",
@@ -88,6 +91,7 @@ impl ProcSort {
     match self {
       Self::Pid => 5,
       Self::Name => NAME_MIN_WIDTH,
+      Self::App => 16,
       Self::User => 10,
       Self::Cpu => 6,
       Self::Time => 8,
@@ -98,17 +102,17 @@ impl ProcSort {
   }
 
   fn right_aligned(self) -> bool {
-    !matches!(self, Self::Name | Self::User)
+    !matches!(self, Self::Name | Self::App | Self::User)
   }
 
   /// Direction of a column when it is chosen for sorting: numbers largest first, PIDs and text
   /// from the start.
   fn sorts_desc(self) -> bool {
-    !matches!(self, Self::Pid | Self::Name | Self::User)
+    !matches!(self, Self::Pid | Self::Name | Self::App | Self::User)
   }
 
   /// Next column in the `s` cycle: the load columns as on screen, then TIME and the text columns:
-  /// CPU → MEM → GPU → POWER → TIME → PID → NAME → USER → CPU.
+  /// CPU → MEM → GPU → POWER → TIME → PID → NAME → APP → USER → CPU.
   fn next(self) -> Self {
     match self {
       Self::Cpu => Self::Mem,
@@ -117,7 +121,8 @@ impl ProcSort {
       Self::Power => Self::Time,
       Self::Time => Self::Pid,
       Self::Pid => Self::Name,
-      Self::Name => Self::User,
+      Self::Name => Self::App,
+      Self::App => Self::User,
       Self::User => Self::Cpu,
     }
   }
@@ -205,6 +210,9 @@ fn compare(a: &ProcInfo, b: &ProcInfo, sort: ProcSort) -> Ordering {
     ProcSort::Gpu => a.gpu_pct.total_cmp(&b.gpu_pct),
     ProcSort::Pid => a.pid.cmp(&b.pid),
     ProcSort::Name => lower(&a.name).cmp(lower(&b.name)),
+    ProcSort::App => {
+      lower(a.app.as_deref().unwrap_or("")).cmp(lower(b.app.as_deref().unwrap_or("")))
+    }
     ProcSort::User => lower(&a.user).cmp(lower(&b.user)),
   }
 }
@@ -212,7 +220,11 @@ fn compare(a: &ProcInfo, b: &ProcInfo, sort: ProcSort) -> Ordering {
 /// Sorts by `sort` in the given direction. Processes without a power reading go last when sorted
 /// by power, ties are ordered by pid.
 fn sort_procs(procs: &mut [ProcInfo], sort: ProcSort, desc: bool) {
-  let missing = |p: &ProcInfo| sort == ProcSort::Power && p.power_w().is_none();
+  let missing = |p: &ProcInfo| match sort {
+    ProcSort::Power => p.power_w().is_none(),
+    ProcSort::App => p.app.is_none(),
+    _ => false,
+  };
   procs.sort_by(|a, b| {
     let ord = compare(a, b, sort);
     let ord = if desc { ord.reverse() } else { ord };
@@ -233,6 +245,7 @@ fn sort_groups(groups: &mut [Group], sort: ProcSort, desc: bool) {
       ProcSort::Gpu => a.gpu_pct.total_cmp(&b.gpu_pct),
       ProcSort::Pid => a.count.cmp(&b.count),
       ProcSort::Name => a.term.cmp(&b.term),
+      ProcSort::App => Ordering::Equal,
       ProcSort::User => Ordering::Equal,
     };
     let ord = if desc { ord.reverse() } else { ord };
@@ -1156,7 +1169,7 @@ impl App {
   /// values show as a dim `-`.
   fn proc_cell(&self, column: ProcSort, proc: &ProcInfo) -> Span<'static> {
     if self.proc_view.exited(proc)
-      && !matches!(column, ProcSort::Pid | ProcSort::Name | ProcSort::User)
+      && !matches!(column, ProcSort::Pid | ProcSort::Name | ProcSort::App | ProcSort::User)
     {
       return dim("-");
     }
@@ -1164,6 +1177,7 @@ impl App {
     match column {
       ProcSort::Pid => text(proc.pid.to_string()),
       ProcSort::Name => text(proc.name.clone()),
+      ProcSort::App => proc.app.clone().map_or_else(|| dim("—"), text),
       ProcSort::User => text(proc.user.clone()),
       ProcSort::Cpu => pct_cell(proc.cpu_pct),
       ProcSort::Time => time_cell(proc.cpu_time_ns),
@@ -1179,6 +1193,7 @@ impl App {
     match column {
       ProcSort::Pid => text(format!("×{}", group.count)),
       ProcSort::Name => text(group.term.clone()),
+      ProcSort::App => text(""),
       ProcSort::User => text(""),
       ProcSort::Cpu => pct_cell(group.cpu_pct),
       ProcSort::Time => time_cell(group.cpu_time_ns),
@@ -1294,6 +1309,7 @@ mod tests {
       pid,
       name: name.to_string(),
       path: format!("/usr/bin/{name}"),
+      app: None,
       user: "user".to_string(),
       cpu_pct: cpu,
       // an order of its own: the last two digits of the pid in seconds
@@ -1541,6 +1557,22 @@ mod tests {
       view.set_procs(sample());
       assert_eq!(pids(&view), asc, "{sort:?} asc");
     }
+
+    let mut procs = sample();
+    for (proc, app) in procs.iter_mut().zip([
+      None,
+      Some("Readwise Reader"),
+      Some("Muse"),
+      Some("Safari"),
+      Some("Muse"),
+    ]) {
+      proc.app = app.map(str::to_string);
+    }
+    for (desc, expected) in [(false, [77, 2301, 631, 4410, 1]), (true, [4410, 631, 77, 2301, 1])] {
+      let mut view = ProcView::new(ProcSort::App, desc);
+      view.set_procs(procs.clone());
+      assert_eq!(pids(&view), expected, "APP {desc}");
+    }
   }
 
   #[test]
@@ -1550,7 +1582,7 @@ mod tests {
     // PIDs and text from the start
     let mut view = view();
     let mut sorts = vec![];
-    for _ in 0..8 {
+    for _ in 0..9 {
       assert!(press(&mut view, KeyCode::Char('s')));
       sorts.push((view.sort, view.sort_desc));
     }
@@ -1561,6 +1593,7 @@ mod tests {
       (Time, true),
       (Pid, false),
       (Name, false),
+      (App, false),
       (User, false),
       (Cpu, true),
     ];
@@ -2095,16 +2128,24 @@ mod tests {
       |width, sort| fit_columns(width, sort).into_iter().map(|(c, _)| c).collect::<Vec<ProcSort>>();
 
     // NAME takes the room the others leave
-    let all =
-      [(Pid, 5), (Name, 145), (User, 10), (Time, 8), (Cpu, 6), (Mem, 6), (Gpu, 6), (Power, 7)];
+    let all = [
+      (Pid, 5),
+      (Name, 128),
+      (App, 16),
+      (User, 10),
+      (Time, 8),
+      (Cpu, 6),
+      (Mem, 6),
+      (Gpu, 6),
+      (Power, 7),
+    ];
     assert_eq!(fit_columns(200, Pid), all);
     // all of them in an 80 cells window (76 inside the box)
-    assert_eq!(fit_columns(76, Pid)[1], (Name, 21));
-    // TIME, then USER go before NAME gets fewer than 16 cells, the others (from the right) before
-    // it gets fewer than 8
-    assert_eq!(names(71, Pid), [Pid, Name, User, Time, Cpu, Mem, Gpu, Power]);
-    assert_eq!(names(70, Pid), [Pid, Name, User, Cpu, Mem, Gpu, Power]);
-    assert_eq!(names(62, Pid), [Pid, Name, User, Cpu, Mem, Gpu, Power]);
+    assert_eq!(fit_columns(76, Pid)[1], (Name, 24));
+    // TIME and USER go first; APP stays while NAME has room, then drops before it gets too narrow
+    assert_eq!(names(71, Pid), [Pid, Name, App, Cpu, Mem, Gpu, Power]);
+    assert_eq!(names(70, Pid), [Pid, Name, App, Cpu, Mem, Gpu, Power]);
+    assert_eq!(names(62, Pid), [Pid, Name, Cpu, Mem, Gpu, Power]);
     assert_eq!(names(61, Pid), [Pid, Name, Cpu, Mem, Gpu, Power]);
     assert_eq!(names(42, Pid), [Pid, Name, Cpu, Mem, Gpu]);
     assert_eq!(names(34, Pid), [Pid, Name, Cpu, Mem]);
@@ -2116,6 +2157,7 @@ mod tests {
     assert_eq!(names(30, Power), [Pid, Name, Cpu, Power]);
     assert_eq!(names(14, Mem), [Pid, Name, Mem]);
     assert_eq!(names(30, Time), [Pid, Name, Time, Cpu]);
+    assert_eq!(names(31, App), [Pid, Name, App]);
   }
 
   #[test]

@@ -100,6 +100,33 @@ unsafe extern "C" {
   fn mach_timebase_info(info: *mut MachTimebaseInfo) -> c_int;
 }
 
+unsafe extern "C" {
+  /// The process macOS holds responsible for `pid`, such as Safari for its WebKit services, which
+  /// are children of `launchd`. libSystem, undocumented.
+  fn responsibility_get_pid_responsible_for_pid(pid: c_int) -> c_int;
+}
+
+/// Name of the app an executable runs from: the outermost `.app` in its path, as a helper has its
+/// own bundle inside the app's.
+pub(crate) fn app_name(path: &str) -> Option<&str> {
+  path.split('/').find_map(|part| part.strip_suffix(".app"))
+}
+
+/// App responsible for `pid`: use its bundle when available, otherwise consult macOS for the
+/// current user's processes. Responsibility lookup is undocumented and unreliable for other users.
+fn responsible_app(pid: i32, uid: u32, path: &str) -> Option<String> {
+  if let Some(app) = app_name(path) {
+    return Some(app.to_string());
+  }
+  if uid != unsafe { libc::getuid() } {
+    return None;
+  }
+
+  let responsible = unsafe { responsibility_get_pid_responsible_for_pid(pid) };
+  let path = exe_path(responsible)?;
+  app_name(&path).map(str::to_string)
+}
+
 #[link(name = "IOKit", kind = "framework")]
 #[rustfmt::skip]
 unsafe extern "C" {
@@ -120,6 +147,8 @@ pub struct ProcInfo {
   pub name: String,
   /// Executable path; empty when it isn't readable.
   pub path: String,
+  /// Name of the app bundle containing this process or its responsible process.
+  pub app: Option<String>,
   pub user: String,
   /// 100% = one fully busy core, as in Activity Monitor.
   pub cpu_pct: f32,
@@ -729,6 +758,8 @@ struct Known {
   name: String,
   /// Executable path, empty when it wasn't readable; a different one is a different process.
   path: String,
+  /// App identity is resolved once for this process lifetime.
+  app: Option<String>,
   /// Kept between `ps` runs.
   cpu_pct: f32,
   started: Option<(u64, u64)>,
@@ -858,11 +889,13 @@ impl ProcSampler {
         };
       }
 
-      let (name, path) = match prev {
-        Some(prev) => (prev.name, prev.path),
+      let (name, path, app) = match prev {
+        Some(prev) => (prev.name, prev.path, prev.app),
         None => {
           let name = raw.path.as_deref().and_then(basename).map(str::to_string);
-          (name.unwrap_or(raw.fallback), raw.path.unwrap_or_default())
+          let path = raw.path.unwrap_or_default();
+          let app = responsible_app(raw.pid, raw.uid, &path);
+          (name.unwrap_or(raw.fallback), path, app)
         }
       };
       let user = self.users.entry(raw.uid).or_insert_with(|| user_name(raw.uid)).clone();
@@ -871,6 +904,7 @@ impl ProcSampler {
         pid: raw.pid,
         name: name.clone(),
         path: path.clone(),
+        app: app.clone(),
         user,
         cpu_pct: rates.cpu_pct,
         cpu_time_ns: raw.counters.cpu_ns,
@@ -883,7 +917,7 @@ impl ProcSampler {
       gpu_ns.push(rates.gpu_ns);
       let (uid, counters, comm, cpu_pct, started) =
         (raw.uid, raw.counters, raw.comm, rates.cpu_pct, raw.started);
-      self.known.insert(raw.pid, Known { uid, counters, comm, name, path, cpu_pct, started });
+      self.known.insert(raw.pid, Known { uid, counters, comm, name, path, app, cpu_pct, started });
     }
 
     if self.known.len() > procs.len() {
@@ -1256,6 +1290,7 @@ mod tests {
       comm: "known".into(),
       name: String::new(),
       path: "/known".into(),
+      app: None,
       cpu_pct: 0.0,
       started: Some((7, 8)),
     };
