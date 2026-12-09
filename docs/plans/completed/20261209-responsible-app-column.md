@@ -1,3 +1,5 @@
+Done: 2026-12-09, PR #154
+
 # Responsible app column
 
 Show the app responsible for helper processes such as WebKit renderers in the process table.
@@ -24,9 +26,12 @@ Show the app responsible for helper processes such as WebKit renderers in the pr
 - [x] Add the sortable `APP` column and narrow-terminal behavior while preserving `NAME`.
 - [x] Add tests for app sorting, row rendering, saved sort preference, and column fitting.
 - [x] Run formatting, clippy, binary/library checks, `make test`, and `make loc REF=origin/main`; production changes are under 200 lines. `make check` itself cannot start because this environment's `cargo` is not a rustup shim for its `+nightly` format command.
-- [x] Commit the implementation locally.
-- [ ] Publish the branch to the fork and open a PR against `main`, then move this plan to `docs/plans/completed/` with its PR number and result.
+- [x] Commit and publish the implementation; open [PR #154](https://github.com/vladkens/macmon/pull/154) against `main`.
 
 ## Manual check
 
 - [x] On macOS, a live WebKit renderer (PID 7130) displayed `Search`; sorting by `APP` reordered rows; at 60 columns, `APP` dropped and `NAME` remained. The original Muse and Readwise Reader PIDs had exited before this check.
+
+## Result
+
+PR #154 adds the cached responsible-app label to the process table. Validation passed; the PR is ready for review.
