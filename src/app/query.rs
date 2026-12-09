@@ -1,17 +1,10 @@
 //! The process filter: words and `key:value` conditions matched against `ProcInfo`.
 
 use std::cmp::Ordering;
-use std::ffi::c_int;
 use std::num::NonZeroU16;
 
 use crate::fds::{cwd, has_port};
-use crate::procs::{ProcInfo, cmd_line, exe_path};
-
-unsafe extern "C" {
-  /// The process macOS holds responsible for `pid`, such as Safari for its WebKit services, which
-  /// are children of `launchd`. libSystem, undocumented.
-  fn responsibility_get_pid_responsible_for_pid(pid: c_int) -> c_int;
-}
+use crate::procs::{ProcInfo, app_name, cmd_line};
 
 /// Units of a number in a filter word and their worth: no unit, bytes (binary, as the MEM column
 /// shows them) and seconds.
@@ -86,18 +79,13 @@ impl Cond {
   }
 }
 
-/// Name of the app an executable runs from: the outermost `.app` in its path, as a helper has its
-/// own bundle inside the app's.
-fn app_name(path: &str) -> Option<&str> {
-  path.split('/').find_map(|part| part.strip_suffix(".app"))
-}
-
-/// Whether lowercase `text` is in the name of the app of `proc` or of its responsible process,
-/// which is known only for the current user's processes.
+/// Whether lowercase `text` is in the name of the app of `proc` or of its responsible process.
 fn in_app(proc: &ProcInfo, text: &str) -> bool {
-  let hit = |path: &str| app_name(path).is_some_and(|name| name.to_lowercase().contains(text));
-  let responsible = unsafe { responsibility_get_pid_responsible_for_pid(proc.pid) };
-  hit(&proc.path) || exe_path(responsible).is_some_and(|path| hit(&path))
+  proc
+    .app
+    .as_deref()
+    .or_else(|| app_name(&proc.path))
+    .is_some_and(|name| name.to_lowercase().contains(text))
 }
 
 /// Whether a word of the filter text has a known key and a value that isn't valid.
@@ -168,6 +156,7 @@ mod tests {
       pid,
       name: name.to_string(),
       path: format!("/usr/bin/{name}"),
+      app: None,
       user: "user".to_string(),
       cpu_pct: cpu,
       // an order of its own: the last two digits of the pid in seconds

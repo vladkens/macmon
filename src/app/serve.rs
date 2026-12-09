@@ -833,6 +833,7 @@ mod tests {
       pid,
       name: name.into(),
       path: String::new(),
+      app: None,
       user: String::new(),
       cpu_pct: 12.5,
       cpu_time_ns: 1_500_000_000,
