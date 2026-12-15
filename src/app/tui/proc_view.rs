@@ -1177,7 +1177,7 @@ impl App {
     match column {
       ProcSort::Pid => text(proc.pid.to_string()),
       ProcSort::Name => text(proc.name.clone()),
-      ProcSort::App => proc.app.clone().map_or_else(|| dim("—"), text),
+      ProcSort::App => proc.app.clone().map_or_else(|| dim("-"), text),
       ProcSort::User => text(proc.user.clone()),
       ProcSort::Cpu => pct_cell(proc.cpu_pct),
       ProcSort::Time => time_cell(proc.cpu_time_ns),

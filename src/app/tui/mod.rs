@@ -1701,12 +1701,12 @@ mod tests {
     let words = |y| proc_row(&buf, y).split_whitespace().map(str::to_string).collect::<Vec<_>>();
     assert_eq!(
       words(2),
-      ["│", "631", "WindowServer", "—", "vlad", "2d05h", "25.0", "300M", "40.0", "1.50W", "│"]
+      ["│", "631", "WindowServer", "-", "vlad", "2d05h", "25.0", "300M", "40.0", "1.50W", "│"]
     );
     let safari =
       ["│", "2301", "Safari", "Safari", "vlad", "12:34.00", "12.0", "1.5G", "5.0", "0.80W", "│"];
     assert_eq!(words(3), safari);
-    let launchd = ["│", "1", "launchd", "—", "root", "3:25:07", "0.0", "20M", "0.0", "-", "│"];
+    let launchd = ["│", "1", "launchd", "-", "root", "3:25:07", "0.0", "20M", "0.0", "-", "│"];
     assert_eq!(words(4), launchd);
     let window_server = proc_row(&buf, 2);
     assert!(window_server.ends_with("   2d05h   25.0   300M   40.0   1.50W │"), "{window_server}");
@@ -1987,7 +1987,8 @@ mod tests {
     let buf = render_buffer(&mut app, 200, 50);
     let exited = proc_row(&buf, 2);
     assert!(exited.contains("WindowServer") && !exited.contains("(exited)"), "{exited}");
-    assert_eq!(exited.split_whitespace().filter(|s| *s == "-").count(), 5);
+    // its five values and the app it never had
+    assert_eq!(exited.split_whitespace().filter(|s| *s == "-").count(), 6);
     assert!(!screen_text(&buf).contains("new worker"));
     let pid = &buf[(2, PROC_Y + 2)];
     assert_eq!(pid.fg, ratatui::style::Color::Red);
