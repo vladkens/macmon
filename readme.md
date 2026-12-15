@@ -57,6 +57,13 @@ Install using [Nix](https://search.nixos.org/packages?show=macmon&from=0&size=50
 nix-env -i macmon
 ```
 
+Download the archive from [GitHub releases](https://github.com/vladkens/macmon/releases). Its build provenance attestation says that the release workflow of this repository built it:
+
+```sh
+gh attestation verify macmon-v*.tar.gz --repo vladkens/macmon \
+  --signer-workflow vladkens/macmon/.github/workflows/main.yml
+```
+
 </details>
 
 Tested on macOS 14 and later; older versions may work too.
