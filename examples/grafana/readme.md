@@ -5,8 +5,10 @@ This local demo runs Prometheus and Grafana with a preconfigured data source and
 Start macmon:
 
 ```sh
-macmon serve
+macmon serve --processes 'cpu:>2'
 ```
+
+`--processes` fills the `Top Processes` panels; without it they stay empty.
 
 Then start the monitoring stack:
 
