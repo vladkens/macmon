@@ -32,6 +32,7 @@ const HELP: &[Row] = &[
   Key("Space", "pause / resume the list (values update)"),
   Key("f", "turn the saved process filter off / on"),
   Key("s / S", "sort by the next column / reverse"),
+  Key("o", "show / hide columns of the process list"),
   Key("↑ ↓", "select a process"),
   Key("i", "open files and sockets of the selected process"),
   Key("e", "show the selected process in Finder"),

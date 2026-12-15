@@ -12,10 +12,11 @@ use ratatui::crossterm::event::{
 use ratatui::layout::{Constraint, Position, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
+use ratatui::widgets::Clear;
 
 use super::App;
 use super::boxes::{
-  Titles, draw_box, draw_scrollbar, hint, join, render_bottom_border, title_text_room,
+  Titles, cells, draw_box, draw_scrollbar, hint, join, render_bottom_border, title_text_room,
 };
 use super::kill::ProcSys;
 use super::store::ratio;
@@ -40,6 +41,8 @@ const FILTER_MIN_WIDTH: u16 = 5;
 const WHEEL_ROWS: usize = 3;
 /// Fewest process rows left below the group totals; with fewer the totals are hidden.
 const GROUPS_MIN_ROWS: u16 = 3;
+/// Width of the column picker with its borders.
+const PICKER_WIDTH: u16 = 28;
 
 // MARK: Table
 
@@ -68,6 +71,9 @@ const DROP_ORDER: [(ProcSort, u16); 7] = [
   (ProcSort::Mem, NAME_MIN_WIDTH),
   (ProcSort::Cpu, NAME_MIN_WIDTH),
 ];
+
+/// Columns the user shows and hides (`o`): all but PID and NAME. APP starts hidden.
+const OPTIONAL: &[ProcSort] = COLUMNS.split_at(2).1;
 
 /// The table column of each sort key.
 impl ProcSort {
@@ -138,9 +144,9 @@ impl ProcSort {
 }
 
 /// Columns of a table `width` cells wide sorted by `sort`, with their widths, one blank cell
-/// between columns. Columns are dropped as `DROP_ORDER` says, never the sorted one; NAME takes all
-/// the space left and is dropped only when no cell is left for it.
-fn fit_columns(width: u16, sort: ProcSort) -> Vec<(ProcSort, u16)> {
+/// between columns: PID, NAME, `shown` and the sorted one, less those `DROP_ORDER` drops (never
+/// the sorted one). NAME takes all the space left and is dropped only when no cell is left for it.
+fn fit_columns(width: u16, sort: ProcSort, shown: &[ProcSort]) -> Vec<(ProcSort, u16)> {
   // NAME's cells next to the other columns, each with its gap
   let name_width = |columns: &[ProcSort]| {
     let fixed = columns.iter().filter(|c| **c != ProcSort::Name).map(|c| u32::from(c.width()) + 1);
@@ -148,6 +154,7 @@ fn fit_columns(width: u16, sort: ProcSort) -> Vec<(ProcSort, u16)> {
   };
 
   let mut columns = COLUMNS.to_vec();
+  columns.retain(|c| !OPTIONAL.contains(c) || *c == sort || shown.contains(c));
   for (column, min_name) in DROP_ORDER {
     if column != sort && name_width(&columns) < u32::from(min_name) {
       columns.retain(|c| *c != column);
@@ -614,6 +621,8 @@ struct Targets {
   headers: Vec<(ProcSort, Rect)>,
   /// Table rows below the header, the first one showing row `offset`.
   body: Rect,
+  /// Rows of the column picker, one per column of `OPTIONAL`; empty while it is closed.
+  picker: Rect,
 }
 
 /// State of the process panel.
@@ -623,6 +632,10 @@ pub(super) struct ProcView {
   exited: HashSet<Identity>,
   pub(super) sort: ProcSort,
   pub(super) sort_desc: bool,
+  /// Columns of `OPTIONAL` on screen, in table order.
+  pub(super) columns: Vec<ProcSort>,
+  /// Row of the cursor in the column picker (`o`), while it is open.
+  picker: Option<usize>,
   filter: String,
   filter_enabled: bool,
   /// Filter input mode: keys edit the filter instead of acting as shortcuts.
@@ -662,6 +675,8 @@ impl ProcView {
       exited: HashSet::new(),
       sort,
       sort_desc,
+      columns: OPTIONAL.iter().copied().filter(|c| *c != ProcSort::App).collect(),
+      picker: None,
       filter: String::new(),
       filter_enabled: true,
       typing: false,
@@ -786,6 +801,7 @@ impl ProcView {
     self.paused = false;
     self.exited.clear();
     self.typing = false;
+    self.picker = None;
     self.targets = Targets::default();
     self.refresh(false);
   }
@@ -897,6 +913,11 @@ impl ProcView {
   /// global shortcuts; while typing a filter every key is used. A navigation key ends filter input
   /// as Enter does.
   pub(super) fn handle_key(&mut self, key: KeyEvent) -> bool {
+    if let Some(at) = self.picker {
+      self.pick(key.code, at);
+      return true;
+    }
+
     if self.navigate(nav_code(key.code, self.typing)) {
       self.end_typing();
       return true;
@@ -920,9 +941,11 @@ impl ProcView {
         self.refresh(false);
       }
       KeyCode::Char('f') => {}
+
       KeyCode::Char('S') => self.reverse_sort(),
       KeyCode::Char('s') if key.modifiers.contains(KeyModifiers::SHIFT) => self.reverse_sort(),
       KeyCode::Char('s') => self.next_sort(),
+      KeyCode::Char('o') => self.picker = Some(0),
       KeyCode::Esc if self.selected.is_some() || !self.filter.is_empty() => {
         self.selected = None;
         self.filter.clear();
@@ -933,6 +956,29 @@ impl ProcView {
     }
 
     true
+  }
+
+  /// A key while the column picker is open with its cursor on row `at`: `↑` `↓` move it, Space and
+  /// Enter show or hide its column, Esc, `o` and `q` close the picker; others do nothing.
+  fn pick(&mut self, code: KeyCode, at: usize) {
+    match code {
+      KeyCode::Up => self.picker = Some(at.saturating_sub(1)),
+      KeyCode::Down => self.picker = Some((at + 1).min(OPTIONAL.len() - 1)),
+      KeyCode::Char(' ') | KeyCode::Enter => self.toggle_column(OPTIONAL[at]),
+      KeyCode::Esc | KeyCode::Char('o' | 'q') => self.picker = None,
+      _ => {}
+    }
+  }
+
+  /// Shows or hides `column`. A hidden column can't stay the sort key, as that one is always on
+  /// screen: the table sorts by CPU then, or by PID with CPU hidden too.
+  fn toggle_column(&mut self, column: ProcSort) {
+    let on = |c: &ProcSort| self.columns.contains(c) != (*c == column);
+    self.columns = OPTIONAL.iter().copied().filter(on).collect();
+    if self.sort == column && !self.columns.contains(&column) {
+      let cpu = self.columns.contains(&ProcSort::Cpu);
+      self.sort_by(if cpu { ProcSort::Cpu } else { ProcSort::Pid });
+    }
   }
 
   fn reverse_sort(&mut self) {
@@ -971,6 +1017,18 @@ impl ProcView {
   /// scrolls without one. Anything else is ignored.
   pub(super) fn handle_mouse(&mut self, mouse: MouseEvent) {
     let at = Position::new(mouse.column, mouse.row);
+    // with the column picker open only a click on one of its rows does something
+    if self.picker.is_some() {
+      let rows = self.targets.picker;
+      if mouse.kind == MouseEventKind::Down(MouseButton::Left) && rows.contains(at) {
+        let row = usize::from(at.y - rows.y);
+        self.picker = Some(row);
+        self.toggle_column(OPTIONAL[row]);
+      }
+
+      return;
+    }
+
     let over_box = self.targets.area.contains(at);
     match mouse.kind {
       MouseEventKind::Down(MouseButton::Left) => self.click(at),
@@ -1012,8 +1070,8 @@ impl ProcView {
 
   /// Titles of a process box `width` cells wide: `proc 412` (`proc  12/412` with a filter or while
   /// one is typed, the count padded to the digits of the total), then the filter as
-  /// `filter_titles` shows it, then `sort`, and `info | finder | copy | kill` on the
-  /// right with a process selected (neither while typing: keys are text then).
+  /// `filter_titles` shows it, then `sort`, and `columns` or, in its place with a process selected,
+  /// `info | finder | copy | kill` on the right (none of them while typing: keys are text then).
   fn titles(&self, width: u16) -> Titles<'_> {
     let mut name = vec![heading("proc")];
     if let Some(procs) = self.procs() {
@@ -1037,8 +1095,31 @@ impl ProcView {
         titles.left(hint("s", "sort")).right(join([hint("e", "finder"), hint("c", "copy")]))
       }
       false if self.selected().is_some() => titles.left(hint("s", "sort")).right(actions()),
-      false => titles.left(hint("s", "sort")),
+      false => titles.left(hint("s", "sort")).left(hint("o", "columns")),
     }
+  }
+
+  /// Draws the column picker over `area` while it is open: a checkbox per column of `OPTIONAL`,
+  /// the row of the cursor as the selection bar. Keeps the rows for the mouse.
+  pub(super) fn render_picker(&mut self, f: &mut Frame, area: Rect) {
+    let Some(at) = self.picker else { return };
+    // over the process box, or over the whole window when the box is too low for all the rows
+    let height = cells(OPTIONAL.len()) + 2;
+    let area = if area.height >= height { area } else { f.area() };
+    let rect = area.centered(Constraint::Length(PICKER_WIDTH), Constraint::Length(height));
+
+    f.render_widget(Clear, rect);
+    let inner = draw_box(f, rect, Titles::new(heading("columns")).right(hint("Esc", "close")));
+    render_bottom_border(f, rect, vec![hint("Space", "show / hide")], |_| vec![]);
+    for (i, column) in OPTIONAL.iter().enumerate() {
+      let mark = if self.columns.contains(column) { "x" } else { " " };
+      let line = Line::from(text(format!(" [{mark}] {}", column.header())));
+      let style = if i == at { theme::SELECTED } else { Style::new() };
+      let row = Rect { y: inner.y + i as u16, height: 1, ..inner }.intersection(inner);
+      f.render_widget(line.style(style), row);
+    }
+
+    self.targets.picker = inner;
   }
 
   /// Left side of the bottom border of the process box: a faint `copied` after `c`, else a dim
@@ -1067,7 +1148,7 @@ impl App {
     let inner = draw_box(f, area, self.proc_view.titles(area.width));
     let (headers, body) = self.render_proc_table(f, inner);
     let power_shown = headers.iter().any(|&(column, _)| column == ProcSort::Power);
-    self.proc_view.targets = Targets { area, headers, body };
+    self.proc_view.targets = Targets { area, headers, body, picker: Rect::default() };
 
     let view = &self.proc_view;
     draw_scrollbar(f, area, body, view.row_count(), view.offset);
@@ -1104,7 +1185,7 @@ impl App {
     self.proc_view.read_args(&*self.kill.sys);
     // one blank cell between the columns and each border, as in the metrics box
     let table = Rect { x: inner.x + 1, width: inner.width.saturating_sub(2), ..inner };
-    let columns = fit_columns(table.width, self.proc_view.sort);
+    let columns = fit_columns(table.width, self.proc_view.sort, &self.proc_view.columns);
 
     let filter = self.proc_view.filter();
     if self.proc_view.row_count() == 0 && self.proc_view.filter_enabled && !filter.is_empty() {
@@ -1294,8 +1375,8 @@ mod tests {
   use ratatui::style::{Color, Modifier};
 
   use super::{
-    ProcView, column_areas, cut_end, cut_middle, cut_start, filter_title, fit_columns, format_time,
-    type_filter,
+    OPTIONAL, ProcView, column_areas, cut_end, cut_middle, cut_start, filter_title, fit_columns,
+    format_time, type_filter,
   };
   use crate::config::ProcSort;
   use crate::procs::ProcInfo;
@@ -1505,7 +1586,9 @@ mod tests {
     view.select(1);
     let selected = view.selected_pid();
     view.toggle_pause();
-    view.targets.headers = column_areas(Rect::new(2, 1, 150, 1), &fit_columns(150, view.sort));
+
+    view.targets.headers =
+      column_areas(Rect::new(2, 1, 150, 1), &fit_columns(150, view.sort, OPTIONAL));
     for column in super::COLUMNS {
       let (_, rect) = view.targets.headers.iter().find(|(sort, _)| *sort == column).unwrap();
       view.handle_mouse(super::MouseEvent {
@@ -1576,6 +1659,67 @@ mod tests {
   }
 
   #[test]
+  fn o_picks_the_columns_and_a_hidden_one_is_no_sort_key() {
+    use ProcSort::*;
+    let mut view = view();
+    assert_eq!(view.columns, [User, Time, Cpu, Mem, Gpu, Power], "no APP by default");
+
+    // it opens on APP and takes every key: no sort, no filter, no selection
+    for code in [KeyCode::Char('o'), KeyCode::Char('s'), KeyCode::Char('/'), KeyCode::Up] {
+      assert!(press(&mut view, code));
+    }
+
+    assert_eq!((view.sort, view.typing(), view.selected_pid()), (Cpu, false, None));
+    assert!(press(&mut view, KeyCode::Char(' ')));
+    assert_eq!(view.columns, [App, User, Time, Cpu, Mem, Gpu, Power]);
+
+    // Enter as Space; the cursor stops at the last row
+    for code in [KeyCode::Down, KeyCode::Enter] {
+      assert!(press(&mut view, code));
+    }
+
+    assert_eq!(view.columns, [App, Time, Cpu, Mem, Gpu, Power]);
+    for _ in 0..9 {
+      assert!(press(&mut view, KeyCode::Down));
+    }
+
+    assert!(press(&mut view, KeyCode::Char(' ')));
+    assert_eq!(view.columns, [App, Time, Cpu, Mem, Gpu]);
+
+    // Esc, `o` and `q` close it: `s` sorts again, by MEM
+    for close in [KeyCode::Esc, KeyCode::Char('o'), KeyCode::Char('q')] {
+      assert!(press(&mut view, close) && view.picker.is_none(), "{close:?}");
+      assert!(press(&mut view, KeyCode::Char('o')) && view.picker == Some(0));
+    }
+
+    assert!(press(&mut view, KeyCode::Esc) && press(&mut view, KeyCode::Char('s')));
+    assert_eq!(view.sort, Mem);
+
+    // hiding the sorted column sorts by CPU, largest first, and by PID when it is CPU that goes
+    assert!(press(&mut view, KeyCode::Char('o')));
+    for (column, sort, first) in [(Mem, (Cpu, true), 4410), (Cpu, (Pid, false), 1)] {
+      let at = OPTIONAL.iter().position(|c| *c == column).unwrap();
+      view.picker = Some(at);
+      assert!(press(&mut view, KeyCode::Char(' ')));
+      assert_eq!(((view.sort, view.sort_desc), pids(&view)[0]), (sort, first), "{column:?}");
+    }
+
+    assert_eq!(view.columns, [App, Time, Gpu]);
+
+    // `s` goes over the columns left on screen
+    assert!(press(&mut view, KeyCode::Esc));
+    let columns = fit_columns(150, view.sort, &view.columns);
+    view.targets.headers = column_areas(Rect::new(2, 1, 150, 1), &columns);
+    let mut sorts = vec![];
+    for _ in 0..5 {
+      assert!(press(&mut view, KeyCode::Char('s')));
+      sorts.push(view.sort);
+    }
+
+    assert_eq!(sorts, [Name, App, Gpu, Time, Pid]);
+  }
+
+  #[test]
   fn s_cycles_the_columns_on_screen_and_shift_s_reverses() {
     use ProcSort::*;
     // before the first render every column, each in its own direction: numbers largest first,
@@ -1607,7 +1751,7 @@ mod tests {
     assert_eq!((view.sort, view.sort_desc), (Cpu, true));
 
     // [PID, NAME, CPU%, MEM, GPU%] on screen: USER, TIME and POWER are left out
-    view.targets.headers = column_areas(Rect::new(2, 1, 36, 1), &fit_columns(36, Cpu));
+    view.targets.headers = column_areas(Rect::new(2, 1, 36, 1), &fit_columns(36, Cpu, OPTIONAL));
     let mut sorts = vec![];
     for _ in 0..5 {
       assert!(press(&mut view, KeyCode::Char('s')));
@@ -2124,8 +2268,10 @@ mod tests {
   #[test]
   fn columns_drop_at_narrow_widths_keeping_the_sorted_one() {
     use ProcSort::*;
-    let names =
-      |width, sort| fit_columns(width, sort).into_iter().map(|(c, _)| c).collect::<Vec<ProcSort>>();
+    let chosen = |width, sort, shown: &[ProcSort]| {
+      fit_columns(width, sort, shown).into_iter().map(|(c, _)| c).collect::<Vec<ProcSort>>()
+    };
+    let names = |width, sort| chosen(width, sort, OPTIONAL);
 
     // NAME takes the room the others leave
     let all = [
@@ -2139,11 +2285,12 @@ mod tests {
       (Gpu, 6),
       (Power, 7),
     ];
-    assert_eq!(fit_columns(200, Pid), all);
+    assert_eq!(fit_columns(200, Pid, OPTIONAL), all);
     // APP goes first: all but it in an 80 cells window (76 inside the box)
     assert_eq!(names(88, Pid), all.map(|(c, _)| c));
     assert_eq!(names(87, Pid), [Pid, Name, User, Time, Cpu, Mem, Gpu, Power]);
-    assert_eq!(fit_columns(76, Pid)[1], (Name, 21));
+    assert_eq!(fit_columns(76, Pid, OPTIONAL)[1], (Name, 21));
+
     // TIME, then USER go before NAME gets fewer than 16 cells, the others (from the right) before
     // it gets fewer than 8
     assert_eq!(names(71, Pid), [Pid, Name, User, Time, Cpu, Mem, Gpu, Power]);
@@ -2161,6 +2308,11 @@ mod tests {
     assert_eq!(names(14, Mem), [Pid, Name, Mem]);
     assert_eq!(names(30, Time), [Pid, Name, Time, Cpu]);
     assert_eq!(names(31, App), [Pid, Name, App]);
+
+    // only the chosen columns, and the sorted one though it is hidden
+    assert_eq!(chosen(200, Pid, &[User, Cpu]), [Pid, Name, User, Cpu]);
+    assert_eq!(chosen(200, Mem, &[]), [Pid, Name, Mem]);
+    assert_eq!(chosen(30, Pid, &[App, Power]), [Pid, Name, Power]);
   }
 
   #[test]
