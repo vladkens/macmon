@@ -958,6 +958,14 @@ impl ProcView {
     true
   }
 
+  /// Shows the `saved` columns in place of the default ones, and the sorted one with either: it is
+  /// on screen anyway, and the picker has to say so.
+  pub(super) fn show(&mut self, saved: Option<&[ProcSort]>) {
+    let shown = saved.unwrap_or(&self.columns);
+    let on = |c: &ProcSort| shown.contains(c) || *c == self.sort;
+    self.columns = OPTIONAL.iter().copied().filter(on).collect();
+  }
+
   /// A key while the column picker is open with its cursor on row `at`: `↑` `↓` move it, Space and
   /// Enter show or hide its column, Esc, `o` and `q` close the picker; others do nothing.
   fn pick(&mut self, code: KeyCode, at: usize) {
@@ -1717,6 +1725,15 @@ mod tests {
     }
 
     assert_eq!(sorts, [Name, App, Gpu, Time, Pid]);
+
+    // a saved sort column that isn't among the saved or default ones is on screen: it is shown
+    for (sort, saved, shown) in
+      [(Power, Some(&[App][..]), &[App, Power][..]), (App, None, OPTIONAL), (Pid, Some(&[]), &[])]
+    {
+      let mut view = ProcView::new(sort, true);
+      view.show(saved);
+      assert_eq!(view.columns, shown, "{sort:?}");
+    }
   }
 
   #[test]

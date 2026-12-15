@@ -377,10 +377,7 @@ impl App {
   fn from_parts(soc: SocInfo, cfg: Config) -> Self {
     let clusters = CpuClusters::from_soc(&soc);
     let mut proc_view = ProcView::new(cfg.proc_sort, cfg.proc_sort_desc);
-    if let Some(columns) = &cfg.proc_columns {
-      proc_view.columns = columns.clone();
-    }
-
+    proc_view.show(cfg.proc_columns.as_deref());
     Self { cfg, soc, clusters, proc_view, ..Default::default() }
   }
 
