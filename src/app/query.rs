@@ -79,13 +79,11 @@ impl Cond {
   }
 }
 
-/// Whether lowercase `text` is in the name of the app of `proc` or of its responsible process.
+/// Whether lowercase `text` is in the name of the app of `proc` or of its responsible process,
+/// which is known only for the current user's processes.
 fn in_app(proc: &ProcInfo, text: &str) -> bool {
-  proc
-    .app
-    .as_deref()
-    .or_else(|| app_name(&proc.path))
-    .is_some_and(|name| name.to_lowercase().contains(text))
+  let hit = |name: Option<&str>| name.is_some_and(|name| name.to_lowercase().contains(text));
+  hit(app_name(&proc.path)) || hit(proc.app.as_deref())
 }
 
 /// Whether a word of the filter text has a known key and a value that isn't valid.
@@ -305,6 +303,9 @@ mod tests {
     helper.path = "/Applications/Foo.app/Contents/Frameworks/Foo Helper.app/Foo Helper".to_string();
     assert!(Query::parse("app:foo").matches(&helper));
     assert!(!Query::parse("app:helper").matches(&helper));
+    // and the app of its responsible process, when that is another one
+    helper.app = Some("Bar".to_string());
+    assert!(Query::parse("app:foo").matches(&helper) && Query::parse("app:bar").matches(&helper));
     assert!(!Query::parse("app:gone").matches(&gone));
 
     // a local port of this process, listening or connected, and not a remote one

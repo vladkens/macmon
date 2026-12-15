@@ -112,19 +112,13 @@ pub(crate) fn app_name(path: &str) -> Option<&str> {
   path.split('/').find_map(|part| part.strip_suffix(".app"))
 }
 
-/// App responsible for `pid`: use its bundle when available, otherwise consult macOS for the
-/// current user's processes. Responsibility lookup is undocumented and unreliable for other users.
+/// App of `pid`: the one its responsible process runs from, which macOS tells only for the current
+/// user's processes, else the one its own executable at `path` is in.
 fn responsible_app(pid: i32, uid: u32, path: &str) -> Option<String> {
-  if let Some(app) = app_name(path) {
-    return Some(app.to_string());
-  }
-  if uid != unsafe { libc::getuid() } {
-    return None;
-  }
-
-  let responsible = unsafe { responsibility_get_pid_responsible_for_pid(pid) };
-  let path = exe_path(responsible)?;
-  app_name(&path).map(str::to_string)
+  let own = uid == unsafe { libc::getuid() };
+  let responsible = own.then(|| unsafe { responsibility_get_pid_responsible_for_pid(pid) });
+  let responsible = responsible.and_then(exe_path);
+  responsible.as_deref().and_then(app_name).or_else(|| app_name(path)).map(str::to_string)
 }
 
 #[link(name = "IOKit", kind = "framework")]
@@ -147,7 +141,7 @@ pub struct ProcInfo {
   pub name: String,
   /// Executable path; empty when it isn't readable.
   pub path: String,
-  /// Name of the app bundle containing this process or its responsible process.
+  /// Name of the app the responsible process runs from, else of the one the executable is in.
   pub app: Option<String>,
   pub user: String,
   /// 100% = one fully busy core, as in Activity Monitor.
@@ -955,6 +949,17 @@ mod tests {
     assert_eq!(mem::size_of::<rusage_info_v6>(), 464);
     assert_eq!(mem::offset_of!(rusage_info_v6, ri_flags), mem::size_of::<libc::rusage_info_v4>());
     assert_eq!(mem::offset_of!(rusage_info_v6, ri_energy_nj), 336);
+  }
+
+  #[test]
+  fn app_of_another_user_is_the_one_its_executable_is_in() {
+    // no responsible process without the same user: the outermost bundle of the path, or none
+    let other = unsafe { libc::getuid() } + 1;
+    let helper = "/Applications/Foo.app/Contents/Frameworks/Foo Helper.app/Foo Helper";
+    assert_eq!(responsible_app(A, other, helper).as_deref(), Some("Foo"));
+    assert_eq!(responsible_app(A, other, "/usr/sbin/bluetoothd"), None);
+    // an own process that is gone has no responsible one either
+    assert_eq!(responsible_app(A, other - 1, helper).as_deref(), Some("Foo"));
   }
 
   #[test]
