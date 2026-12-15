@@ -100,6 +100,27 @@ unsafe extern "C" {
   fn mach_timebase_info(info: *mut MachTimebaseInfo) -> c_int;
 }
 
+unsafe extern "C" {
+  /// The process macOS holds responsible for `pid`, such as Safari for its WebKit services, which
+  /// are children of `launchd`. libSystem, undocumented.
+  fn responsibility_get_pid_responsible_for_pid(pid: c_int) -> c_int;
+}
+
+/// Name of the app an executable runs from: the outermost `.app` in its path, as a helper has its
+/// own bundle inside the app's.
+pub(crate) fn app_name(path: &str) -> Option<&str> {
+  path.split('/').find_map(|part| part.strip_suffix(".app"))
+}
+
+/// App of `pid`: the one its responsible process runs from, which macOS tells only for the current
+/// user's processes, else the one its own executable at `path` is in.
+fn responsible_app(pid: i32, uid: u32, path: &str) -> Option<String> {
+  let own = uid == unsafe { libc::getuid() };
+  let responsible = own.then(|| unsafe { responsibility_get_pid_responsible_for_pid(pid) });
+  let responsible = responsible.and_then(exe_path);
+  responsible.as_deref().and_then(app_name).or_else(|| app_name(path)).map(str::to_string)
+}
+
 #[link(name = "IOKit", kind = "framework")]
 #[rustfmt::skip]
 unsafe extern "C" {
@@ -120,6 +141,8 @@ pub struct ProcInfo {
   pub name: String,
   /// Executable path; empty when it isn't readable.
   pub path: String,
+  /// Name of the app the responsible process runs from, else of the one the executable is in.
+  pub app: Option<String>,
   pub user: String,
   /// 100% = one fully busy core, as in Activity Monitor.
   pub cpu_pct: f32,
@@ -729,6 +752,8 @@ struct Known {
   name: String,
   /// Executable path, empty when it wasn't readable; a different one is a different process.
   path: String,
+  /// App identity is resolved once for this process lifetime.
+  app: Option<String>,
   /// Kept between `ps` runs.
   cpu_pct: f32,
   started: Option<(u64, u64)>,
@@ -858,11 +883,13 @@ impl ProcSampler {
         };
       }
 
-      let (name, path) = match prev {
-        Some(prev) => (prev.name, prev.path),
+      let (name, path, app) = match prev {
+        Some(prev) => (prev.name, prev.path, prev.app),
         None => {
           let name = raw.path.as_deref().and_then(basename).map(str::to_string);
-          (name.unwrap_or(raw.fallback), raw.path.unwrap_or_default())
+          let path = raw.path.unwrap_or_default();
+          let app = responsible_app(raw.pid, raw.uid, &path);
+          (name.unwrap_or(raw.fallback), path, app)
         }
       };
       let user = self.users.entry(raw.uid).or_insert_with(|| user_name(raw.uid)).clone();
@@ -871,6 +898,7 @@ impl ProcSampler {
         pid: raw.pid,
         name: name.clone(),
         path: path.clone(),
+        app: app.clone(),
         user,
         cpu_pct: rates.cpu_pct,
         cpu_time_ns: raw.counters.cpu_ns,
@@ -883,7 +911,7 @@ impl ProcSampler {
       gpu_ns.push(rates.gpu_ns);
       let (uid, counters, comm, cpu_pct, started) =
         (raw.uid, raw.counters, raw.comm, rates.cpu_pct, raw.started);
-      self.known.insert(raw.pid, Known { uid, counters, comm, name, path, cpu_pct, started });
+      self.known.insert(raw.pid, Known { uid, counters, comm, name, path, app, cpu_pct, started });
     }
 
     if self.known.len() > procs.len() {
@@ -921,6 +949,17 @@ mod tests {
     assert_eq!(mem::size_of::<rusage_info_v6>(), 464);
     assert_eq!(mem::offset_of!(rusage_info_v6, ri_flags), mem::size_of::<libc::rusage_info_v4>());
     assert_eq!(mem::offset_of!(rusage_info_v6, ri_energy_nj), 336);
+  }
+
+  #[test]
+  fn app_of_another_user_is_the_one_its_executable_is_in() {
+    // no responsible process without the same user: the outermost bundle of the path, or none
+    let other = unsafe { libc::getuid() } + 1;
+    let helper = "/Applications/Foo.app/Contents/Frameworks/Foo Helper.app/Foo Helper";
+    assert_eq!(responsible_app(A, other, helper).as_deref(), Some("Foo"));
+    assert_eq!(responsible_app(A, other, "/usr/sbin/bluetoothd"), None);
+    // an own process that is gone has no responsible one either
+    assert_eq!(responsible_app(A, other - 1, helper).as_deref(), Some("Foo"));
   }
 
   #[test]
@@ -1256,6 +1295,7 @@ mod tests {
       comm: "known".into(),
       name: String::new(),
       path: "/known".into(),
+      app: None,
       cpu_pct: 0.0,
       started: Some((7, 8)),
     };

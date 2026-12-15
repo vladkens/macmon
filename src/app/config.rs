@@ -50,6 +50,7 @@ pub enum ProcSort {
   Gpu,
   Pid,
   Name,
+  App,
   User,
 }
 
@@ -366,6 +367,16 @@ mod tests {
     cfg.set_proc_sort(ProcSort::Time, true);
     assert_eq!(file.saved()["proc_sort"], "Time");
     assert_eq!(Config::load_from(Some(file.path())).proc_sort, ProcSort::Time);
+  }
+
+  #[test]
+  fn app_sort_is_saved_and_loaded() {
+    let file = TempConfig::new("app_sort_is_saved_and_loaded");
+    let mut cfg = Config::load_from(Some(file.path()));
+    cfg.set_proc_sort(ProcSort::App, false);
+    assert_eq!(file.saved()["proc_sort"], "App");
+    let cfg = Config::load_from(Some(file.path()));
+    assert_eq!((cfg.proc_sort, cfg.proc_sort_desc), (ProcSort::App, false));
   }
 
   #[test]

@@ -467,6 +467,7 @@ mod tests {
       pid: 631,
       name: "WindowServer".into(),
       path: EXE.into(),
+      app: None,
       user: "vlad".into(),
       cpu_pct: 0.0,
       cpu_time_ns: 0,
