@@ -60,9 +60,9 @@ const COLUMNS: [ProcSort; 9] = [
 /// Columns dropped (in this order) when the table is too narrow, each while NAME would get fewer
 /// cells than the given width; PID, NAME and the sorted column always stay.
 const DROP_ORDER: [(ProcSort, u16); 7] = [
+  (ProcSort::App, NAME_USER_WIDTH),
   (ProcSort::Time, NAME_USER_WIDTH),
   (ProcSort::User, NAME_USER_WIDTH),
-  (ProcSort::App, NAME_USER_WIDTH),
   (ProcSort::Power, NAME_MIN_WIDTH),
   (ProcSort::Gpu, NAME_MIN_WIDTH),
   (ProcSort::Mem, NAME_MIN_WIDTH),
@@ -2140,12 +2140,15 @@ mod tests {
       (Power, 7),
     ];
     assert_eq!(fit_columns(200, Pid), all);
-    // all of them in an 80 cells window (76 inside the box)
-    assert_eq!(fit_columns(76, Pid)[1], (Name, 24));
-    // TIME and USER go first; APP stays while NAME has room, then drops before it gets too narrow
-    assert_eq!(names(71, Pid), [Pid, Name, App, Cpu, Mem, Gpu, Power]);
-    assert_eq!(names(70, Pid), [Pid, Name, App, Cpu, Mem, Gpu, Power]);
-    assert_eq!(names(62, Pid), [Pid, Name, Cpu, Mem, Gpu, Power]);
+    // APP goes first: all but it in an 80 cells window (76 inside the box)
+    assert_eq!(names(88, Pid), all.map(|(c, _)| c));
+    assert_eq!(names(87, Pid), [Pid, Name, User, Time, Cpu, Mem, Gpu, Power]);
+    assert_eq!(fit_columns(76, Pid)[1], (Name, 21));
+    // TIME, then USER go before NAME gets fewer than 16 cells, the others (from the right) before
+    // it gets fewer than 8
+    assert_eq!(names(71, Pid), [Pid, Name, User, Time, Cpu, Mem, Gpu, Power]);
+    assert_eq!(names(70, Pid), [Pid, Name, User, Cpu, Mem, Gpu, Power]);
+    assert_eq!(names(62, Pid), [Pid, Name, User, Cpu, Mem, Gpu, Power]);
     assert_eq!(names(61, Pid), [Pid, Name, Cpu, Mem, Gpu, Power]);
     assert_eq!(names(42, Pid), [Pid, Name, Cpu, Mem, Gpu]);
     assert_eq!(names(34, Pid), [Pid, Name, Cpu, Mem]);
