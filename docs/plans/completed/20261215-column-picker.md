@@ -1,3 +1,5 @@
+Done: 2026-12-15, PR #158
+
 # Column picker (roadmap: Column picker)
 
 A popup in the process list where the user chooses the columns to show, so a new column such as `APP` doesn't crowd the table for everyone.
@@ -24,3 +26,7 @@ A popup in the process list where the user chooses the columns to show, so a new
 - [x] Popup: keys, click, render; `columns` in the title and a help row; tests
 - [x] readme: `o` and the `APP` column
 - [x] Runtime check: TUI in tmux at 80 and 120 columns, `APP` and `USER` toggled, the choice kept over a restart, the file read by 0.12.2
+
+## Result
+
+`o` opens the `columns` popup and the choice is kept in `proc_columns`; `APP` is off until it is ticked, so the default table is the one of 0.12. On M5 / macOS 27.2 in tmux: windows of 80, 92 and 120 columns and a low one (100x14, the popup goes over the whole window), keys and mouse, the choice kept over a restart, a bad value in the file falling back to the defaults, 0.12.2 reading the same file and dropping the field when it saves. The `columns` hint in the title shows only while no process is selected, as the plan was corrected to say.
