@@ -7,16 +7,16 @@ Show the app responsible for helper processes such as WebKit renderers in the pr
 ## Behavior
 
 - Keep `NAME` as the process executable name.
-- Add an `APP` column with the app bundle responsible for the process, using the outermost `.app` in the executable or responsible process path.
-- Show `—` when no app bundle can be resolved.
+- Add an `APP` column with the app responsible for the process: the outermost `.app` in the path of its responsible process, else in its own executable path.
+- Show `-` when no app bundle can be resolved.
 - Make `APP` a sortable process-table column using the existing sort cycle and saved sort preference.
-- Drop `APP` when the terminal is too narrow to keep the process name readable.
+- Drop `APP` first when the window is too narrow, before `TIME` and `USER`: it shows from 92 columns, and an 80-column window keeps the columns it had.
 
 ## Decisions
 
 - Reuse the responsible-process lookup already used by the `app:` filter.
 - Resolve app identity once per process lifetime and keep it with the sampled process data; avoid per-frame responsibility lookups.
-- Limit responsible-process lookup to the current user's processes, as macOS only provides that relationship reliably for them. Use the executable bundle path directly when available.
+- Limit responsible-process lookup to the current user's processes, as macOS only provides that relationship reliably for them; other users' processes get the bundle of their own path. The `app:` filter keeps matching both the process's own bundle and its responsible app.
 - Keep the change in the CLI/TUI. Do not change JSON, Prometheus, or the public library API.
 - Add only the new `ProcSort::App` sort value to the existing saved sort preference; do not add a config field.
 
