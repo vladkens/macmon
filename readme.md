@@ -91,6 +91,8 @@ Press `/` to filter the process list: commas separate alternatives, spaces combi
 
 Press `Space` to pause the process list: rows keep their order while values update, new processes wait until you resume, and the files list of `i` stops updating. Press `f` to turn the filter off and on without losing its text.
 
+Press `o` to choose the columns of the process list. `APP` is off by default: the app a process belongs to, its own or the one macOS holds responsible for it, such as Safari for its WebKit helpers.
+
 ### JSON output
 
 You can use the `pipe` subcommand to output metrics in JSON format, which makes it suitable for piping into other tools or scripts. For example:

@@ -80,6 +80,11 @@ pub struct Config {
   #[serde_inline_default(true)]
   pub proc_sort_desc: bool,
 
+  /// Columns of the process table besides PID and NAME that the user chose (`o`); not saved until
+  /// then, so the defaults of `tui::proc_view` apply.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub proc_columns: Option<Vec<ProcSort>>,
+
   /// Interval from `-i` for this run only: used instead of the saved one, never saved. `-` / `+`
   /// replace both.
   #[serde(skip)]
@@ -211,6 +216,11 @@ impl Config {
   pub fn set_proc_sort(&mut self, sort: ProcSort, desc: bool) {
     self.proc_sort = sort;
     self.proc_sort_desc = desc;
+    self.save();
+  }
+
+  pub fn set_proc_columns(&mut self, columns: Vec<ProcSort>) {
+    self.proc_columns = Some(columns);
     self.save();
   }
 }
@@ -367,6 +377,23 @@ mod tests {
     cfg.set_proc_sort(ProcSort::Time, true);
     assert_eq!(file.saved()["proc_sort"], "Time");
     assert_eq!(Config::load_from(Some(file.path())).proc_sort, ProcSort::Time);
+  }
+
+  #[test]
+  fn proc_columns_are_saved_once_chosen() {
+    use ProcSort::{App, Cpu};
+    let file = TempConfig::new("proc_columns_are_saved_once_chosen");
+    let mut cfg = Config::load_from(Some(file.path()));
+    // no field until the user chooses, so the defaults keep applying
+    cfg.toggle_view_type();
+    assert_eq!((cfg.proc_columns.clone(), file.saved().get("proc_columns")), (None, None));
+    cfg.set_proc_columns(vec![App, Cpu]);
+    assert_eq!(file.saved()["proc_columns"], serde_json::json!(["App", "Cpu"]));
+    assert_eq!(Config::load_from(Some(file.path())).proc_columns, Some(vec![App, Cpu]));
+
+    // a column this version doesn't know makes the list a bad value: the defaults, the rest stays
+    let cfg = parse(r#"{"proc_columns": ["Cpu", "Threads"], "interval": 500}"#);
+    assert_eq!((cfg.proc_columns, cfg.interval), (None, 500));
   }
 
   #[test]

@@ -376,7 +376,8 @@ impl App {
   /// first frame already has their boxes and the chip title its core counts.
   fn from_parts(soc: SocInfo, cfg: Config) -> Self {
     let clusters = CpuClusters::from_soc(&soc);
-    let proc_view = ProcView::new(cfg.proc_sort, cfg.proc_sort_desc);
+    let mut proc_view = ProcView::new(cfg.proc_sort, cfg.proc_sort_desc);
+    proc_view.show(cfg.proc_columns.as_deref());
     Self { cfg, soc, clusters, proc_view, ..Default::default() }
   }
 
@@ -559,13 +560,19 @@ impl App {
     }
   }
 
-  /// Runs `f` on the process panel state and saves a changed sort order.
+  /// Runs `f` on the process panel state and saves a changed sort order or choice of columns.
   fn update_proc_view<R>(&mut self, f: impl FnOnce(&mut ProcView) -> R) -> R {
     let sort = (self.proc_view.sort, self.proc_view.sort_desc);
+    let columns = self.proc_view.columns.clone();
     let result = f(&mut self.proc_view);
     if (self.proc_view.sort, self.proc_view.sort_desc) != sort {
       self.cfg.set_proc_sort(self.proc_view.sort, self.proc_view.sort_desc);
     }
+
+    if self.proc_view.columns != columns {
+      self.cfg.set_proc_columns(self.proc_view.columns.clone());
+    }
+
     result
   }
 
@@ -593,6 +600,7 @@ impl App {
       self.render_proc_box(f, r);
       self.info.iter_mut().for_each(|info| info.render(f, r, self.proc_view.paused));
       self.kill.render(f, r);
+      self.proc_view.render_picker(f, r);
     }
     if let Some(scroll) = self.help {
       self.help = Some(help::render(f, f.area(), scroll));
@@ -1274,6 +1282,59 @@ mod tests {
   }
 
   #[test]
+  fn o_opens_the_column_picker_and_the_choice_is_saved() {
+    let file = TempConfig::new("o_opens_the_column_picker");
+    let mut app = with_procs(saving_app(&file), varied_procs());
+    let header = |app: &mut App| proc_row(&render_buffer(app, 200, 50), 1);
+    assert!(!header(&mut app).contains("APP"), "off until it is picked");
+
+    // a row per column besides PID and NAME, the shown ones checked, the cursor on the first one
+    assert!(press(&mut app, KeyCode::Char('o')).is_continue());
+    let buf = render_buffer(&mut app, 200, 50);
+    let rows: Vec<String> = (0..50).map(|y| row(&buf, y)).collect();
+    let y = rows.iter().position(|row| row.contains("│    APP    app the process")).unwrap();
+    assert!(rows[y - 2].contains("╭─ columns ─") && rows[y - 2].contains("─ Esc close ─╮"));
+    let boxes = ["✓ USER   owner", "✓ TIME   CPU", "✓ CPU%", "✓ MEM", "✓ GPU%", "✓ POWER"];
+    for (i, text) in boxes.iter().enumerate() {
+      assert!(rows[y + 1 + i].contains(text), "{}", rows[y + 1 + i]);
+    }
+
+    assert!(rows[y + 8].contains("─ Space show / hide ─╯"), "{}", rows[y + 8]);
+    let (x, y) = (x_of(&rows[y], "APP    app"), y as u16);
+    assert!(y > PROC_Y + 1, "below the table header");
+    let reversed = |y| buf[(x, y)].modifier.contains(Modifier::REVERSED);
+    assert!(reversed(y) && !reversed(y + 1));
+
+    // Space shows APP at once, a dash without an app; a click on a row hides its column
+    assert!(press(&mut app, KeyCode::Char(' ')).is_continue());
+    let buf = render_buffer(&mut app, 200, 50);
+    assert!(proc_row(&buf, 1).contains(" NAME ") && proc_row(&buf, 1).contains(" APP "));
+    let words = |y| proc_row(&buf, y).split_whitespace().map(str::to_string).collect::<Vec<_>>();
+    assert_eq!(words(2)[2..5], ["WindowServer", "-", "vlad"]);
+    assert_eq!(words(3)[2..5], ["Safari", "Safari", "vlad"]);
+    click(&mut app, x, y + 1);
+    assert!(!header(&mut app).contains("USER"));
+    let saved = serde_json::json!(["App", "Time", "Cpu", "Mem", "Gpu", "Power"]);
+    assert_eq!(file.saved()["proc_columns"], saved);
+
+    // a click elsewhere does nothing, `q` closes the picker, not the app
+    click(&mut app, 2, PROC_Y + 3);
+    assert!(app.proc_view.selected_pid().is_none());
+    assert!(press(&mut app, KeyCode::Char('q')).is_continue());
+    assert!(!render_to_string(&mut app, 200, 50).contains("✓"));
+
+    // the next run starts with the saved columns
+    let cfg = Config::load_from(Some(file.path()));
+    let mut next = with_procs(App::from_parts(test_soc(), cfg), varied_procs());
+    assert_eq!(header(&mut next), header(&mut app));
+
+    // a process box too low for the picker has it over the whole window
+    assert!(press(&mut next, KeyCode::Char('o')).is_continue());
+    let low = render_to_string(&mut next, 100, 14);
+    assert!(low.contains("✓ APP") && low.contains("✓ POWER") && low.contains("show / hide"));
+  }
+
+  #[test]
   fn click_on_row_selects_and_again_clears() {
     let mut app = app_with_procs(varied_procs()); // [631, 2301, 1]
     render_buffer(&mut app, 200, 50);
@@ -1542,7 +1603,7 @@ mod tests {
       let buf = render_buffer(app, 200, 50);
       assert_eq!(app.layout(buf.area).boxes.len(), boxes, "vm {vm}");
       let words = proc_row(&buf, 2).split_whitespace().map(str::to_string).collect::<Vec<_>>();
-      assert_eq!((words[2].as_str(), words[9].as_str()), ("WindowServer", power));
+      assert_eq!((words[2].as_str(), words[8].as_str()), ("WindowServer", power));
       assert_eq!(row(&buf, 49).contains("POWER: own processes only"), note);
     }
   }
@@ -1688,25 +1749,23 @@ mod tests {
     let mut app = app_with_procs(varied_procs());
     let buf = render_buffer(&mut app, 200, 50);
 
-    // the count and the filter and sort hints on the title (no `kill` without a selection), the
-    // sort arrow by the sorted column
+    // the count and the filter, sort and columns hints on the title (no `kill` without a
+    // selection), the sort arrow by the sorted column
     let title = proc_row(&buf, 0);
     assert!(title.starts_with("╭─ proc 3 ─ / filter ─ sort ───"), "{title}");
     let header = proc_row(&buf, 1);
     assert!(header.starts_with("│   PID NAME "), "{header}");
-    assert!(header.contains("APP"), "{header}");
     assert!(header.ends_with(" TIME CPU% ↓    MEM   GPU%   POWER │"), "{header}");
 
     // sorted by CPU, descending; numbers right-aligned, a dash for a missing power reading
     let words = |y| proc_row(&buf, y).split_whitespace().map(str::to_string).collect::<Vec<_>>();
     assert_eq!(
       words(2),
-      ["│", "631", "WindowServer", "-", "vlad", "2d05h", "25.0", "300M", "40.0", "1.50W", "│"]
+      ["│", "631", "WindowServer", "vlad", "2d05h", "25.0", "300M", "40.0", "1.50W", "│"]
     );
-    let safari =
-      ["│", "2301", "Safari", "Safari", "vlad", "12:34.00", "12.0", "1.5G", "5.0", "0.80W", "│"];
+    let safari = ["│", "2301", "Safari", "vlad", "12:34.00", "12.0", "1.5G", "5.0", "0.80W", "│"];
     assert_eq!(words(3), safari);
-    let launchd = ["│", "1", "launchd", "-", "root", "3:25:07", "0.0", "20M", "0.0", "-", "│"];
+    let launchd = ["│", "1", "launchd", "root", "3:25:07", "0.0", "20M", "0.0", "-", "│"];
     assert_eq!(words(4), launchd);
     let window_server = proc_row(&buf, 2);
     assert!(window_server.ends_with("   2d05h   25.0   300M   40.0   1.50W │"), "{window_server}");
@@ -1729,6 +1788,10 @@ mod tests {
     };
     let mut app =
       app_with_procs(vec![webkit(19728, "Readwise Reader", 80.0), webkit(2793, "Muse", 10.0)]);
+    // APP is off until it is picked: the first row of `o`
+    for code in [KeyCode::Char('o'), KeyCode::Char(' '), KeyCode::Esc] {
+      assert!(press(&mut app, code).is_continue());
+    }
 
     let before = render_buffer(&mut app, 200, 50);
     assert!(proc_row(&before, 1).contains("APP"));
@@ -1984,12 +2047,13 @@ mod tests {
     new.name = "new worker".into();
     procs.push(new);
     put_procs(&mut app, procs);
+
     let buf = render_buffer(&mut app, 200, 50);
     let exited = proc_row(&buf, 2);
     assert!(exited.contains("WindowServer") && !exited.contains("(exited)"), "{exited}");
-    // its five values and the app it never had
-    assert_eq!(exited.split_whitespace().filter(|s| *s == "-").count(), 6);
+    assert_eq!(exited.split_whitespace().filter(|s| *s == "-").count(), 5);
     assert!(!screen_text(&buf).contains("new worker"));
+
     let pid = &buf[(2, PROC_Y + 2)];
     assert_eq!(pid.fg, ratatui::style::Color::Red);
     assert!(pid.modifier.contains(Modifier::DIM));
