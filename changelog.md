@@ -1,3 +1,14 @@
+## v0.12.3 – 2026-12-16
+
+### Features
+
+- Added an `APP` column to the process list: the app a process belongs to, its own or the one macOS holds responsible for it, such as Safari for its WebKit helpers; hidden until you turn it on (#154, by @junr03)
+- Added a column picker to the process list: press `o` to choose the columns to show; the choice is saved (#158)
+
+**Full Changelog**: https://github.com/vladkens/macmon/compare/v0.12.2...v0.12.3
+
+---
+
 ## v0.12.2 – 2026-11-30
 
 ### Features
