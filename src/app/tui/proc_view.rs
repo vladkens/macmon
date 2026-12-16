@@ -42,7 +42,7 @@ const WHEEL_ROWS: usize = 3;
 /// Fewest process rows left below the group totals; with fewer the totals are hidden.
 const GROUPS_MIN_ROWS: u16 = 3;
 /// Width of the column picker with its borders.
-const PICKER_WIDTH: u16 = 28;
+const PICKER_WIDTH: u16 = 42;
 
 // MARK: Table
 
@@ -104,6 +104,20 @@ impl ProcSort {
       Self::Mem => 6,
       Self::Power => 7,
       Self::Gpu => 6,
+    }
+  }
+
+  /// What the column shows, for the column picker.
+  fn about(self) -> &'static str {
+    match self {
+      Self::Pid | Self::Name => "",
+      Self::App => "app the process belongs to",
+      Self::User => "owner of the process",
+      Self::Cpu => "100% is one busy core",
+      Self::Time => "CPU time since it started",
+      Self::Mem => "memory in use",
+      Self::Power => "CPU power + GPU share",
+      Self::Gpu => "share of GPU time",
     }
   }
 
@@ -1107,27 +1121,36 @@ impl ProcView {
     }
   }
 
-  /// Draws the column picker over `area` while it is open: a checkbox per column of `OPTIONAL`,
-  /// the row of the cursor as the selection bar. Keeps the rows for the mouse.
+  /// Draws the column picker over `area` while it is open: a row per column of `OPTIONAL` with
+  /// what it shows, a check mark on the shown ones, the hidden ones faint, the row of the cursor
+  /// as the selection bar. Keeps the rows for the mouse.
   pub(super) fn render_picker(&mut self, f: &mut Frame, area: Rect) {
     let Some(at) = self.picker else { return };
-    // over the process box, or over the whole window when the box is too low for all the rows
-    let height = cells(OPTIONAL.len()) + 2;
-    let area = if area.height >= height { area } else { f.area() };
-    let rect = area.centered(Constraint::Length(PICKER_WIDTH), Constraint::Length(height));
+    // over the process box, or over the whole window when the box is too low for it
+    let rows = cells(OPTIONAL.len());
+    let area = if area.height >= rows + 4 { area } else { f.area() };
+    let rect = area.centered(Constraint::Length(PICKER_WIDTH), Constraint::Length(rows + 4));
 
     f.render_widget(Clear, rect);
     let inner = draw_box(f, rect, Titles::new(heading("columns")).right(hint("Esc", "close")));
     render_bottom_border(f, rect, vec![hint("Space", "show / hide")], |_| vec![]);
-    for (i, column) in OPTIONAL.iter().enumerate() {
-      let mark = if self.columns.contains(column) { "x" } else { " " };
-      let line = Line::from(text(format!(" [{mark}] {}", column.header())));
+    // a blank row above and below when there is room
+    let gap = u16::from(inner.height >= rows + 2);
+    let list = Rect { y: inner.y + gap, height: rows, ..inner }.intersection(inner);
+    for ((i, column), y) in OPTIONAL.iter().enumerate().zip(list.y..list.bottom()) {
+      let shown = self.columns.contains(column);
+      let name = format!("  {} {:7}", if shown { "✓" } else { " " }, column.header());
+      let line = match shown {
+        true => Line::from(vec![heading(name), text(column.about())]),
+        false if i == at => Line::from(text(name + column.about())),
+        false => Line::from(faint(name + column.about())),
+      };
+
       let style = if i == at { theme::SELECTED } else { Style::new() };
-      let row = Rect { y: inner.y + i as u16, height: 1, ..inner }.intersection(inner);
-      f.render_widget(line.style(style), row);
+      f.render_widget(line.style(style), Rect { y, height: 1, ..list });
     }
 
-    self.targets.picker = inner;
+    self.targets.picker = list;
   }
 
   /// Left side of the bottom border of the process box: a faint `copied` after `c`, else a dim

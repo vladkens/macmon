@@ -6,7 +6,7 @@ A popup in the process list where the user chooses the columns to show, so a new
 
 ## Behavior
 
-- `o` in the process list opens the `columns` popup: one row per column besides `PID` and `NAME`, in table order, with a checkbox (`[x] USER`). `↑` / `↓` move, `Space` or `Enter` shows or hides the column under the cursor, `Esc`, `o` or `q` close. A click on a row shows or hides its column.
+- `o` in the process list opens the `columns` popup: one row per column besides `PID` and `NAME`, in table order, with what it shows (`✓ USER   owner of the process`): a check mark on the shown ones, the hidden ones faint. `↑` / `↓` move, `Space` or `Enter` shows or hides the column under the cursor, `Esc`, `o` or `q` close. A click on a row shows or hides its column.
 - The table follows each change at once, behind the popup.
 - `APP` is off by default and the other columns are on, so the default table is the one of 0.12.
 - A hidden column leaves the `s` cycle. Hiding the column the table is sorted by sorts by `CPU%`, or by `PID` when `CPU%` is hidden too.
@@ -29,4 +29,4 @@ A popup in the process list where the user chooses the columns to show, so a new
 
 ## Result
 
-`o` opens the `columns` popup and the choice is kept in `proc_columns`; `APP` is off until it is ticked, so the default table is the one of 0.12. On M5 / macOS 27.2 in tmux: windows of 80, 92 and 120 columns and a low one (100x14, the popup goes over the whole window), keys and mouse, the choice kept over a restart, a bad value in the file falling back to the defaults, 0.12.2 reading the same file and dropping the field when it saves. The `columns` hint in the title shows only while no process is selected, as the plan was corrected to say.
+`o` opens the `columns` popup and the choice is kept in `proc_columns`; `APP` is off until it is ticked, so the default table is the one of 0.12. On M5 / macOS 27.2 in tmux: windows of 80, 92 and 120 columns and a low one (100x14, the popup goes over the whole window), keys and mouse, the choice kept over a restart, a bad value in the file falling back to the defaults, 0.12.2 reading the same file and dropping the field when it saves. After the maintainer looked at the build, the popup got check marks, a description per column and padding in place of `[x]` boxes, and the `columns` hint left the title.

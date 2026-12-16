@@ -1288,19 +1288,19 @@ mod tests {
     let header = |app: &mut App| proc_row(&render_buffer(app, 200, 50), 1);
     assert!(!header(&mut app).contains("APP"), "off until it is picked");
 
-    // a checkbox per column besides PID and NAME, the cursor on the first one
+    // a row per column besides PID and NAME, the shown ones checked, the cursor on the first one
     assert!(press(&mut app, KeyCode::Char('o')).is_continue());
     let buf = render_buffer(&mut app, 200, 50);
     let rows: Vec<String> = (0..50).map(|y| row(&buf, y)).collect();
-    let y = rows.iter().position(|row| row.contains("[ ] APP")).unwrap();
-    assert!(rows[y - 1].contains("╭─ columns ─") && rows[y - 1].contains("─ Esc close ─╮"));
-    let boxes = ["[x] USER", "[x] TIME", "[x] CPU%", "[x] MEM", "[x] GPU%", "[x] POWER"];
+    let y = rows.iter().position(|row| row.contains("│    APP    app the process")).unwrap();
+    assert!(rows[y - 2].contains("╭─ columns ─") && rows[y - 2].contains("─ Esc close ─╮"));
+    let boxes = ["✓ USER   owner", "✓ TIME   CPU", "✓ CPU%", "✓ MEM", "✓ GPU%", "✓ POWER"];
     for (i, text) in boxes.iter().enumerate() {
       assert!(rows[y + 1 + i].contains(text), "{}", rows[y + 1 + i]);
     }
 
-    assert!(rows[y + 7].contains("─ Space show / hide ─╯"), "{}", rows[y + 7]);
-    let (x, y) = (x_of(&rows[y], "[ ] APP"), y as u16);
+    assert!(rows[y + 8].contains("─ Space show / hide ─╯"), "{}", rows[y + 8]);
+    let (x, y) = (x_of(&rows[y], "APP    app"), y as u16);
     assert!(y > PROC_Y + 1, "below the table header");
     let reversed = |y| buf[(x, y)].modifier.contains(Modifier::REVERSED);
     assert!(reversed(y) && !reversed(y + 1));
@@ -1321,7 +1321,7 @@ mod tests {
     click(&mut app, 2, PROC_Y + 3);
     assert!(app.proc_view.selected_pid().is_none());
     assert!(press(&mut app, KeyCode::Char('q')).is_continue());
-    assert!(!render_to_string(&mut app, 200, 50).contains("[x]"));
+    assert!(!render_to_string(&mut app, 200, 50).contains("✓"));
 
     // the next run starts with the saved columns
     let cfg = Config::load_from(Some(file.path()));
@@ -1331,7 +1331,7 @@ mod tests {
     // a process box too low for the picker has it over the whole window
     assert!(press(&mut next, KeyCode::Char('o')).is_continue());
     let low = render_to_string(&mut next, 100, 14);
-    assert!(low.contains("[x] APP") && low.contains("[x] POWER") && low.contains("show / hide"));
+    assert!(low.contains("✓ APP") && low.contains("✓ POWER") && low.contains("show / hide"));
   }
 
   #[test]
