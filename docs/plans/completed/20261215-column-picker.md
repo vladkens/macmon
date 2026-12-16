@@ -11,7 +11,7 @@ A popup in the process list where the user chooses the columns to show, so a new
 - `APP` is off by default and the other columns are on, so the default table is the one of 0.12.
 - A hidden column leaves the `s` cycle. Hiding the column the table is sorted by sorts by `CPU%`, or by `PID` when `CPU%` is hidden too.
 - A narrow window drops the shown columns in the same order as before.
-- The title of the process box gets `columns` after `sort` (the key is its `o`) while no process is selected: with one, the room goes to its `info | finder | copy | kill`. The help gets a row for `o`.
+- The help gets a row for `o`. The title of the process box stays as it is: one more hint there is too much.
 
 ## Decisions
 
@@ -23,7 +23,7 @@ A popup in the process list where the user chooses the columns to show, so a new
 
 - [x] `proc_columns` in the config, loaded into the process panel and saved on a change; tests (round-trip, bad value, no field until a change)
 - [x] The table shows the chosen columns; hiding the sorted one moves the sort; tests
-- [x] Popup: keys, click, render; `columns` in the title and a help row; tests
+- [x] Popup: keys, click, render; a help row; tests
 - [x] readme: `o` and the `APP` column
 - [x] Runtime check: TUI in tmux at 80 and 120 columns, `APP` and `USER` toggled, the choice kept over a restart, the file read by 0.12.2
 

@@ -1752,7 +1752,7 @@ mod tests {
     // the count and the filter, sort and columns hints on the title (no `kill` without a
     // selection), the sort arrow by the sorted column
     let title = proc_row(&buf, 0);
-    assert!(title.starts_with("╭─ proc 3 ─ / filter ─ sort ─ columns ───"), "{title}");
+    assert!(title.starts_with("╭─ proc 3 ─ / filter ─ sort ───"), "{title}");
     let header = proc_row(&buf, 1);
     assert!(header.starts_with("│   PID NAME "), "{header}");
     assert!(header.ends_with(" TIME CPU% ↓    MEM   GPU%   POWER │"), "{header}");

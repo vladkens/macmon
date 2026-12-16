@@ -1078,8 +1078,8 @@ impl ProcView {
 
   /// Titles of a process box `width` cells wide: `proc 412` (`proc  12/412` with a filter or while
   /// one is typed, the count padded to the digits of the total), then the filter as
-  /// `filter_titles` shows it, then `sort`, and `columns` or, in its place with a process selected,
-  /// `info | finder | copy | kill` on the right (none of them while typing: keys are text then).
+  /// `filter_titles` shows it, then `sort`, and `info | finder | copy | kill` on the
+  /// right with a process selected (neither while typing: keys are text then).
   fn titles(&self, width: u16) -> Titles<'_> {
     let mut name = vec![heading("proc")];
     if let Some(procs) = self.procs() {
@@ -1103,7 +1103,7 @@ impl ProcView {
         titles.left(hint("s", "sort")).right(join([hint("e", "finder"), hint("c", "copy")]))
       }
       false if self.selected().is_some() => titles.left(hint("s", "sort")).right(actions()),
-      false => titles.left(hint("s", "sort")).left(hint("o", "columns")),
+      false => titles.left(hint("s", "sort")),
     }
   }
 
