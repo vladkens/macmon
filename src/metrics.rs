@@ -13,9 +13,9 @@ use crate::shared::{
 };
 use crate::sources::{
   IOHIDSensors, IOReport, IOReportIteratorItem, SMC, SocInfo, battery, cfio_get_residencies,
-  cfio_watts, cpu_load_ticks, disk_bytes, get_soc_info, gpu_memory, has_battery, libc_ram,
-  libc_swap, memory_pressure_level, memory_pressure_percent, memory_pressure_raw,
-  memory_status_raw, net_bytes, sysctl_str, uptime_secs,
+  cfio_watts, cpu_load_ticks, disk_bytes, get_soc_info, gpu_memory, has_battery, libc_swap,
+  memory_pressure_level, memory_pressure_percent, memory_pressure_raw, memory_status_raw,
+  net_bytes, ram, sysctl_str, uptime_secs,
 };
 
 type WithError<T> = Result<T, Box<dyn std::error::Error>>;
@@ -104,6 +104,10 @@ pub struct MemMetrics {
   pub pressure_level: Option<u8>,
   /// Memory pressure in percent as in Activity Monitor (0–100), or None when unavailable.
   pub pressure_percent: Option<u8>,
+  /// Wired memory in bytes, as in Activity Monitor, or None when unavailable.
+  pub ram_wired: Option<u64>,
+  /// Compressed memory in bytes, as in Activity Monitor, or None when unavailable.
+  pub ram_compressed: Option<u64>,
 }
 
 /// Fan speed metrics.
@@ -260,6 +264,12 @@ pub struct Metrics {
   pub battery_charging: Option<bool>,
   /// Whether external power is connected, charging or not, or None without a battery.
   pub battery_plugged: Option<bool>,
+  /// Battery charge cycles, or None without a battery.
+  pub battery_cycles: Option<u32>,
+  /// Battery capacity at full charge in mAh, or None without a battery.
+  pub battery_capacity_mah: Option<u32>,
+  /// Battery capacity when new in mAh, or None without a battery.
+  pub battery_design_capacity_mah: Option<u32>,
   /// Bytes of system memory the GPU has allocated, or None when unavailable, as in a VM.
   pub gpu_mem_alloc: Option<u64>,
   /// Bytes of system memory the GPU has in use, or None when unavailable, as in a VM.
@@ -793,7 +803,7 @@ impl Sampler {
   }
 
   fn get_mem(&mut self) -> WithError<MemMetrics> {
-    let (ram_usage, ram_total) = libc_ram()?;
+    let [ram_usage, ram_total, wired, compressed] = ram()?;
     let (swap_usage, swap_total) = libc_swap()?;
     let pressure_level = memory_pressure_raw().and_then(memory_pressure_level);
     let pressure_percent = memory_status_raw().and_then(memory_pressure_percent);
@@ -804,6 +814,8 @@ impl Sampler {
       swap_usage,
       pressure_level,
       pressure_percent,
+      ram_wired: Some(wired),
+      ram_compressed: Some(compressed),
     })
   }
 
@@ -990,9 +1002,13 @@ impl Sampler {
 
     rs.uptime = uptime_secs();
     let battery = battery();
-    rs.battery_percent = battery.map(|x| x.0);
-    rs.battery_charging = battery.map(|x| x.1);
-    rs.battery_plugged = battery.map(|x| x.2);
+    rs.battery_percent = battery.map(|x| x.percent);
+    rs.battery_charging = battery.map(|x| x.charging);
+    rs.battery_plugged = battery.map(|x| x.plugged);
+    rs.battery_cycles = battery.and_then(|x| x.cycles);
+    rs.battery_capacity_mah = battery.and_then(|x| x.capacity);
+    rs.battery_design_capacity_mah = battery.and_then(|x| x.design_capacity);
+
     let gpu_mem = gpu_memory();
     rs.gpu_mem_alloc = gpu_mem.map(|x| x[0]);
     rs.gpu_mem_in_use = gpu_mem.map(|x| x[1]);

@@ -263,7 +263,7 @@ On a Mac without a battery, system power (`sys_power`) comes from the power supp
 
 ### Output format
 
-The `pipe` command and the HTTP `/json` endpoint return the same metrics. Floats are rounded to six decimal places. Network, disk, uptime and battery are data only: there, in Prometheus and in `macmon debug`, not in the TUI. In a macOS VM (`"vm": true` in the `soc` object of `pipe --soc-info` and `/json`) power and frequencies read 0, temperatures `null` and fans are empty:
+The `pipe` command and the HTTP `/json` endpoint return the same metrics. Floats are rounded to six decimal places. Network, disk, uptime, battery, wired and compressed memory are data only: there, in Prometheus and in `macmon debug`, not in the TUI. In a macOS VM (`"vm": true` in the `soc` object of `pipe --soc-info` and `/json`) power and frequencies read 0, temperatures `null` and fans are empty:
 
 <details>
 <summary>JSON example</summary>
@@ -282,6 +282,8 @@ The `pipe` command and the HTTP `/json` endpoint return the same metrics. Floats
     "swap_usage": 2602434560, // Bytes
     "pressure_level": 0, // Kernel memory pressure level: 0 normal, 1 warning, 2 critical, null when unavailable
     "pressure_percent": 25, // Memory pressure as in Activity Monitor (0–100), null when unavailable
+    "ram_wired": 4110204928, // Wired memory as in Activity Monitor, bytes, null when unavailable
+    "ram_compressed": 2602434560, // Compressed memory as in Activity Monitor, bytes, null when unavailable
   },
   "fans": [
     { "name": "fan0", "rpm": 999, "max_rpm": 4900 },
@@ -343,6 +345,9 @@ The `pipe` command and the HTTP `/json` endpoint return the same metrics. Floats
   "battery_percent": 87, // Battery charge (0–100), null without a battery
   "battery_charging": true, // null without a battery
   "battery_plugged": true, // External power connected, charging or not, null without a battery
+  "battery_cycles": 9, // Charge cycles, null without a battery
+  "battery_capacity_mah": 4467, // Capacity at full charge, mAh, null without a battery
+  "battery_design_capacity_mah": 4629, // Capacity when new, mAh, null without a battery
   "gpu_mem_alloc": 2902786048, // Bytes of system memory allocated by the GPU, null when unavailable
   "gpu_mem_in_use": 1056669696, // Bytes of system memory in use by the GPU, null when unavailable
 }
