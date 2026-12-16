@@ -11,6 +11,8 @@
 
 `macmon` is a sudoless performance monitor for Apple Silicon Macs. It reads real-time CPU / GPU / ANE power usage, temperatures, and memory stats through a private macOS API — the same data `powermetrics` exposes — without requiring root access.
 
+Used by exo, Beszel and [other open-source projects](#-used-by).
+
 <div align="center">
   <img src="https://github.com/vladkens/macmon/blob/assets/macmon-v0.9.png?raw=true" alt="preview" />
 </div>
@@ -27,20 +29,6 @@
 - 🎨 Follows your terminal's color scheme
 - 🪟 Can be displayed in a small window
 - 🦀 Written in Rust
-
-## 🧩 Used by
-
-| Project | Stars | What it reads from `macmon` |
-| --- | --- | --- |
-| [exo](https://github.com/exo-explore/exo) | ![stars](https://badges.ws/github/stars/exo-explore/exo) | GPU usage, power and temperature of each Mac in a local AI cluster |
-| [Beszel](https://github.com/henrygd/beszel) | ![stars](https://badges.ws/github/stars/henrygd/beszel) | Apple Silicon GPU usage, power and temperature in the monitoring agent |
-| [MTPLX](https://github.com/youssofal/MTPLX) | ![stars](https://badges.ws/github/stars/youssofal/MTPLX) | CPU, GPU and temperature readings in benchmark runs |
-| [Zabbix](https://github.com/zabbix/community-templates/tree/main/Operating_Systems/Mac_OS/template_macos_macmon) | ![stars](https://badges.ws/github/stars/zabbix/community-templates) | A community template that monitors Apple Silicon Macs |
-| [laya-coreml](https://github.com/mizorewww/laya-coreml) | ![stars](https://badges.ws/github/stars/mizorewww/laya-coreml) | System power in Core ML energy benchmarks |
-| [sparkDash](https://github.com/MiaAI-Lab/sparkDash) | ![stars](https://badges.ws/github/stars/MiaAI-Lab/sparkDash) | CPU, GPU and RAM of Mac units on the dashboard |
-| [Cores](https://github.com/Levminer/cores) | ![stars](https://badges.ws/github/stars/Levminer/cores) | Apple Silicon readings in a desktop hardware monitor |
-
-[Weights & Biases](https://github.com/wandb/wandb) ![stars](https://badges.ws/github/stars/wandb/wandb) based its Apple Silicon GPU monitor on `macmon`'s code, and [Unsloth](https://github.com/unslothai/unsloth) ![stars](https://badges.ws/github/stars/unslothai/unsloth) follows the same approach in Unsloth Studio.
 
 ## 📥 Installation
 
@@ -474,6 +462,20 @@ htop and btop are good general monitors, and htop is lighter. On Apple Silicon, 
 - A process filter with queries (`mem:>1g`, `app:safari`), open files and sockets of a process.
 
 Compared with htop 3.5.3 and btop 1.4.8 on macOS 27.
+
+## 🧩 Used by
+
+| Project | Stars | What it is | What it gets from `macmon` |
+| --- | --- | --- | --- |
+| [exo](https://github.com/exo-explore/exo) | ![stars](https://badges.ws/github/stars/exo-explore/exo) | Connects your devices into a cluster that runs AI models | GPU load, power and temperature of each Mac |
+| [Beszel](https://github.com/henrygd/beszel) | ![stars](https://badges.ws/github/stars/henrygd/beszel) | Lightweight server monitoring with history and alerts | GPU load, power and temperature on Apple Silicon |
+| [MTPLX](https://github.com/youssofal/MTPLX) | ![stars](https://badges.ws/github/stars/youssofal/MTPLX) | Mac app that runs large language models fast | CPU, GPU and temperatures during benchmarks |
+| [Zabbix templates](https://github.com/zabbix/community-templates/tree/main/Operating_Systems/Mac_OS/template_macos_macmon) | ![stars](https://badges.ws/github/stars/zabbix/community-templates) | Community templates for the Zabbix monitoring system | Every metric of the Apple Silicon template |
+| [laya-coreml](https://github.com/mizorewww/laya-coreml) | ![stars](https://badges.ws/github/stars/mizorewww/laya-coreml) | Runs the Laya decision model on Core ML and the Neural Engine | System power in energy benchmarks |
+| [sparkDash](https://github.com/MiaAI-Lab/sparkDash) | ![stars](https://badges.ws/github/stars/MiaAI-Lab/sparkDash) | Web dashboard for NVIDIA DGX Spark machines, Macs and PCs | CPU, GPU and RAM of the Macs |
+| [Cores](https://github.com/Levminer/cores) | ![stars](https://badges.ws/github/stars/Levminer/cores) | Hardware monitor with remote access | Apple Silicon sensors, linked as a Rust library |
+
+[Weights & Biases](https://github.com/wandb/wandb) ![stars](https://badges.ws/github/stars/wandb/wandb) based its Apple Silicon GPU monitor on `macmon`'s code, and [Unsloth](https://github.com/unslothai/unsloth) ![stars](https://badges.ws/github/stars/unslothai/unsloth) follows the same approach in Unsloth Studio.
 
 ## 🔍 See also
 
