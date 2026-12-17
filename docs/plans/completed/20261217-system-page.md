@@ -1,3 +1,5 @@
+Done: 2026-12-17, PR #161
+
 # Help per screen and the Mac page
 
 The help lists the keys of the screen it opens on, the hints show only what isn't obvious, and the Mac page shows what the Mac is: its chip, macOS, disk space, battery wear and the adapter.
@@ -33,3 +35,7 @@ The help lists the keys of the screen it opens on, the hints show only what isn'
 - [x] Mac page: numbers and units aligned, Battery and Power apart, model on its own row, `esc back`; tests
 - [x] Disk space as About This Mac counts it; tests
 - [x] Runtime check: tmux at 100x30, 80x24, 66x20, 60x30, 50x30 and 40x20; colors in a Rex capture
+
+## Result
+
+`?` shows the keys of the screen it opens on, the hints lost quit, sort, view and freq, and `m` opens the Mac page in place of the metrics and the list. On M5 / macOS 27.2.1 in tmux from 40x20 to 120x40 and in a Rex color capture; disk space matches About This Mac (226 GB available of 995 GB). After the maintainer looked at the builds: page numbers gave way to `m`, the full chip title stayed, the Mac page lost the memory split, RAM and display power, its numbers and units line up, Battery and Power are apart, the bars are `■`, and the disk counts purgeable space. Not run on M1, M2 or a Mac without a battery.
