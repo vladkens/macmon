@@ -1299,9 +1299,11 @@ mod tests {
     assert_eq!(text(&app, 40), "disk   6M/s read   1M/s write");
     assert_eq!(text(&app, 20), "");
 
-    // 1000–1023 K is 1.0M, so the rate stays in 4 cells
-    app.latest.disk_read = Some(1010 << 10);
-    assert_eq!(text(&app, 40), "disk 1.0M/s read   1M/s write");
+    // 1000–1023 K is 1.0M, 1000–1023 M is 1.0G and 13.5G is 14G, so a rate stays in 4 cells
+    for (bytes, rate) in [(1010 << 10, "1.0M"), (1010 << 20, "1.0G"), (27 << 29, " 14G")] {
+      app.latest.disk_read = Some(bytes);
+      assert_eq!(text(&app, 40), format!("disk {rate}/s read   1M/s write"));
+    }
 
     // a part without its readings is left out
     let mut app = test_app_with(|m| m.net_in = Some(1));

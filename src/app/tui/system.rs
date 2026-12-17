@@ -155,10 +155,13 @@ impl App {
   /// holds still, and a part that doesn't fit or has no readings is left out whole.
   pub(super) fn io_text(&self, room: usize) -> Vec<Span<'static>> {
     let m = &self.latest;
-    // 1000–1023 K or M reads 1.0 of the next unit, so a rate stays in 4 cells
-    let size = |x| match format_mem(x) {
-      x if x.len() > 4 => format!("1.0{}", if x.ends_with('K') { "M" } else { "G" }),
-      x => x,
+    // 1000–1023 K or M reads 1.0 of the next unit and 10–99.9 G drops the decimal, so a rate
+    // stays in 4 cells
+    let size = |bytes: u64| match format_mem(bytes) {
+      x if x.len() <= 4 => x,
+      x if x.ends_with('K') => "1.0M".into(),
+      x if x.ends_with('M') => "1.0G".into(),
+      _ => format!("{:.0}G", bytes as f64 / f64::from(1u32 << 30)),
     };
     let rate = |x: u64, what| [text(format!(" {:>4}/s", size(x))), faint(format!(" {what}"))];
     let part = |name, (a, a_name), (b, b_name)| {
