@@ -83,7 +83,7 @@ Options:
 
 ### Interactive mode
 
-Run `macmon` without a subcommand to open the terminal UI: the metric boxes on top, the disk and network rates under them and the process list below. Press `m` for the Mac: its chip, macOS, disk space, battery health and the power of the adapter; `m` or `esc` goes back. Press `?` in the app to see the keys.
+Run `macmon` without a subcommand to open the terminal UI: the metric boxes on top, the disk and network rates under them and the process list below. Press `m` for the Mac: its chip, displays, macOS, disk space, battery health and the power of the adapter; `m` or `esc` goes back. Press `?` in the app to see the keys.
 
 POWER in the process list is the CPU power of a process plus its share of the GPU power, which macmon splits between processes by their GPU time. The share is an estimate, as good as the GPU time macOS records: under very long GPU jobs, such as `macmon stress gpu`, most of it goes to WindowServer. Other users' processes show `-`: their CPU energy isn't readable without root.
 
@@ -329,7 +329,7 @@ The `pipe` command and the HTTP `/json` endpoint return the same metrics. Floats
   "net_out": 20544, // Bytes per second sent by the Ethernet and Wi-Fi interfaces, null without one
   "disk_read": 1048576, // Bytes per second read from the disks, without disk images, null when unavailable
   "disk_write": 262144, // Bytes per second written to the disks, without disk images, null when unavailable
-  "disk_free": 135291469824, // Bytes free on the startup disk, as `df /` shows, null when unavailable
+  "disk_free": 228269427257, // Bytes available on the startup disk, purgeable space included, as About This Mac shows; read every 30 s, null when unavailable
   "disk_total": 994610155520, // Bytes in all of the startup disk, null when unavailable
   "uptime": 273600, // Seconds since boot, null when unavailable
   "battery_percent": 87, // Battery charge (0–100), null without a battery

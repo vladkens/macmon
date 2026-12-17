@@ -374,6 +374,8 @@ pub struct App {
   latest: Metrics,
   /// macOS version and build, such as `27.2.1 (26B131)`.
   os: String,
+  /// The active displays, read while the Mac page is on screen.
+  displays: Vec<system::Display>,
 }
 
 impl App {
@@ -407,6 +409,9 @@ impl App {
 
     self.mem.push(&data.memory);
     self.latest = data;
+    if self.system {
+      self.displays = system::displays();
+    }
   }
 
   fn procs_visible(&self) -> bool {
@@ -514,7 +519,10 @@ impl App {
       KeyCode::Char('q') | KeyCode::Esc if self.system => self.system = false,
       KeyCode::Char('q') => return ControlFlow::Break(()),
       KeyCode::Char('?') => self.help = true,
-      KeyCode::Char('m') | KeyCode::Tab | KeyCode::BackTab => self.system = !self.system,
+      KeyCode::Char('m') | KeyCode::Tab | KeyCode::BackTab => {
+        self.system = !self.system;
+        self.displays = system::displays();
+      }
       // the settings of the metrics
       KeyCode::Char('r' | 'p' | 'v' | '+' | '=' | '-') if self.system => {}
       KeyCode::Char('r') => self.cfg.toggle_ratio_mode(),
@@ -1207,6 +1215,9 @@ mod tests {
     });
 
     assert!(app.handle_key(key('m')).is_continue());
+    let builtin = super::system::Display { builtin: true, pixels: [2560, 1664], hz: 60.0 };
+    app.displays =
+      vec![builtin, super::system::Display { pixels: [3840, 2160], ..Default::default() }];
     let buf = render_buffer(&mut app, 120, 40);
     let text = screen_text(&buf);
     assert!(row(&buf, 0).starts_with("╭─ Apple M3 Pro (6E+6P+18GPU 36GB) ─"), "{}", row(&buf, 0));
@@ -1216,10 +1227,12 @@ mod tests {
     for fact in [
       "─┤  M3 Pro  ├─",
       "MacBook Air (13-inch, M5) ",
-      "Model                       Mac17,3",
-      "macOS               27.2.1 (26B131)",
-      "Disk       ■■■■■■ 126G free of 926G",
-      "Uptime                   3d 04h 12m",
+      "Model                           Mac17,3",
+      "macOS                   27.2.1 (26B131)",
+      "Disk       ■■■■■■ 135 GB free of 994 GB",
+      "Uptime                       3d 04h 12m",
+      "Built-in   2560×1664 60 Hz",
+      "External      3840×2160   ",
       "GPU cores  18   ",
       "Memory     36 GB",
       "Health      ■■■■■■  93%",
@@ -1234,7 +1247,7 @@ mod tests {
 
     // no list, no box of a metric, no reading without a source
     assert!(!app.procs_visible() && !text.contains("WindowServer") && !text.contains("E-CPU"));
-    assert!(!text.contains("Display") && !text.contains("Wired"));
+    assert!(!text.contains("Wired") && !text.contains("Compressed"));
 
     // the keys of the metrics do nothing
     for c in ['p', 'v', 'r', '+', '-'] {

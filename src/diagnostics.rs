@@ -144,7 +144,7 @@ pub fn print_debug() -> WithError<()> {
   print_divider("System");
   println!("Network bytes in, out: {:?}", net_bytes());
   println!("Disk bytes read, written: {:?}", disk_bytes());
-  println!("Disk bytes free, total: {:?}", disk_space());
+  println!("Disk bytes available, total: {:?}", disk_space());
   println!("Mac name: {:?}", mac_name());
   println!("Uptime seconds: {:?}", uptime_secs());
   println!("Battery: {:?}", battery());

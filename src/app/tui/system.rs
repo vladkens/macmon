@@ -1,8 +1,13 @@
 //! The Mac page (`m`): what the Mac is, its disk and battery, as a fetch tool shows them.
 
-use std::ffi::CStr;
+use std::ffi::{CStr, c_void};
 use std::ptr::null_mut;
 
+use core_foundation::array::{CFArray, CFArrayRef};
+use core_foundation::base::{CFRelease, CFType, TCFType};
+use core_foundation::boolean::CFBoolean;
+use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
+use core_foundation::string::{CFString, CFStringRef};
 use macmon::CpuTierInfo;
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -29,6 +34,77 @@ type Value = (Vec<Span<'static>>, &'static str);
 /// A label and its value, None without a reading.
 type Row = (&'static str, Option<Value>);
 
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+  static kCGDisplayShowDuplicateLowResolutionModes: CFStringRef;
+  fn CGSessionCopyCurrentDictionary() -> CFDictionaryRef;
+  fn CGGetActiveDisplayList(max: u32, ids: *mut u32, count: *mut u32) -> i32;
+  fn CGDisplayIsBuiltin(id: u32) -> u32;
+  fn CGDisplayCopyDisplayMode(id: u32) -> *const c_void;
+  fn CGDisplayCopyAllDisplayModes(id: u32, options: CFDictionaryRef) -> CFArrayRef;
+  fn CGDisplayModeGetPixelWidth(mode: *const c_void) -> usize;
+  fn CGDisplayModeGetPixelHeight(mode: *const c_void) -> usize;
+  fn CGDisplayModeGetRefreshRate(mode: *const c_void) -> f64;
+  fn CGDisplayModeGetIOFlags(mode: *const c_void) -> u32;
+  fn CGDisplayModeRelease(mode: *const c_void);
+}
+
+/// `kDisplayModeNativeFlag` of IOGraphicsTypes.h: the native resolution of the panel.
+const NATIVE_MODE: u32 = 0x0200_0000;
+
+/// An active display: built-in or not, its native resolution in pixels and its refresh rate in
+/// Hz, 0 when it varies.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(super) struct Display {
+  pub(super) builtin: bool,
+  pub(super) pixels: [usize; 2],
+  pub(super) hz: f64,
+}
+
+/// The active displays, built-in first; none outside a login session (over ssh) and in tests.
+pub(super) fn displays() -> Vec<Display> {
+  if cfg!(test) {
+    return vec![];
+  }
+
+  let session = unsafe { CGSessionCopyCurrentDictionary() };
+  if session.is_null() {
+    return vec![];
+  }
+
+  unsafe { CFRelease(session.cast()) };
+  let (mut ids, mut count) = ([0u32; 8], 0);
+  if unsafe { CGGetActiveDisplayList(8, ids.as_mut_ptr(), &mut count) } != 0 {
+    return vec![];
+  }
+
+  let key = unsafe { CFString::wrap_under_get_rule(kCGDisplayShowDuplicateLowResolutionModes) };
+  let options = CFDictionary::from_CFType_pairs(&[(key, CFBoolean::true_value())]);
+  let pixels = |x| unsafe { [CGDisplayModeGetPixelWidth(x), CGDisplayModeGetPixelHeight(x)] };
+  let display = |id: u32| {
+    let mode = unsafe { CGDisplayCopyDisplayMode(id) };
+    if mode.is_null() {
+      return None;
+    }
+
+    let (current, hz) = (pixels(mode), unsafe { CGDisplayModeGetRefreshRate(mode) });
+    unsafe { CGDisplayModeRelease(mode) };
+    let modes = unsafe { CGDisplayCopyAllDisplayModes(id, options.as_concrete_TypeRef()) };
+    let modes =
+      (!modes.is_null()).then(|| unsafe { CFArray::<CFType>::wrap_under_create_rule(modes) });
+    let mut modes = modes.iter().flat_map(|x| x.iter()).map(|x| x.as_CFTypeRef());
+    let native = modes.find(|&x| unsafe { CGDisplayModeGetIOFlags(x) } & NATIVE_MODE != 0);
+
+    let builtin = unsafe { CGDisplayIsBuiltin(id) } != 0;
+    Some(Display { builtin, pixels: native.map_or(current, pixels), hz })
+  };
+
+  let ids = &ids[..(count as usize).min(ids.len())];
+  let mut list: Vec<_> = ids.iter().filter_map(|&id| display(id)).collect();
+  list.sort_by_key(|x| !x.builtin);
+  list
+}
+
 /// The value of sysctl `name`, empty when it can't be read.
 fn sysctl(name: &CStr) -> String {
   let mut buf = [0u8; 64];
@@ -53,6 +129,14 @@ fn format_uptime(secs: u64) -> String {
     (0, 0) => format!("{mins}m"),
     (0, _) => format!("{hours}h {mins:02}m"),
     _ => format!("{days}d {hours:02}h {mins:02}m"),
+  }
+}
+
+/// Disk space in decimal units, as macOS counts it: `229 GB`, `1.8 TB`.
+fn gb(bytes: u64) -> String {
+  match bytes as f64 / 1e9 {
+    x if x >= 1000.0 => format!("{:.1} TB", x / 1000.0),
+    x => format!("{x:.0} GB"),
   }
 }
 
@@ -169,7 +253,7 @@ impl App {
     let header = heading(if named { soc.mac_name.clone() } else { soc.mac_model.clone() });
     let disk = m.disk_free.zip(m.disk_total).filter(|&(_, all)| all > 0).map(|(free, all)| {
       let used = 1.0 - free as f64 / all as f64;
-      bar(used, used, format!("{} free of {}", format_mem(free), format_mem(all)))
+      bar(used, used, format!("{} free of {}", gb(free), gb(all)))
     });
 
     let list = vec![
@@ -181,9 +265,8 @@ impl App {
     [vec![Line::from(header)], rows("", list)].concat()
   }
 
-  /// Chip (the cores of each kind with their top frequency, the memory) on the left; Battery (its
-  /// wear: health, capacity, cycles) and Power (the charge, the adapter while plugged in) one
-  /// under the other on the right, a blank line between them when `blank`.
+  /// Chip and Display on the left, Battery (its wear) and Power (charge, adapter) on the right; a
+  /// blank line between sections when `blank`.
   fn sections(&self, blank: bool) -> [Vec<Line<'static>>; 2] {
     let (soc, m) = (&self.soc, &self.latest);
     let cores = |n: u8, freqs: &[u32]| match freqs.iter().max() {
@@ -204,6 +287,17 @@ impl App {
     let mut chip: Vec<Row> = soc.cpu_tiers.iter().map(tier).collect();
     chip.push(("GPU cores", cores(soc.gpu_cores, &soc.gpu_freqs)));
     chip.push(("Memory", unit(soc.memory_gb.to_string(), "GB").filter(|_| soc.memory_gb > 0)));
+
+    let display = |x: &Display| {
+      let [w, h] = x.pixels;
+      let value = match x.hz > 0.0 {
+        true => unit(format!("{w}×{h} {:.0}", x.hz), "Hz"),
+        false => plain(format!("{w}×{h}")),
+      };
+
+      (if x.builtin { "Built-in" } else { "External" }, value)
+    };
+    let displays = self.displays.iter().map(display).collect();
 
     // charge and health are levels: green full, red empty
     let level = |x: f64| bar(x, 1.0 - x, format!("{:>3.0}%", x * 100.0));
@@ -228,10 +322,15 @@ impl App {
       ("Adapter", adapter),
     ];
 
-    let right = [section("Battery", "", battery), section("Power", charging, power)];
-    let right: Vec<_> = right.into_iter().filter(|x| !x.is_empty()).collect();
     let gap = if blank { vec![Line::default()] } else { vec![] };
-    [section("Chip", "", chip), right.join(&gap[..])]
+    let column = |sections: [Vec<Line<'static>>; 2]| {
+      let sections: Vec<_> = sections.into_iter().filter(|x| !x.is_empty()).collect();
+      sections.join(&gap[..])
+    };
+    [
+      column([section("Chip", "", chip), section("Display", "", displays)]),
+      column([section("Battery", "", battery), section("Power", charging, power)]),
+    ]
   }
 
   /// The chip (when `logo`) with the name of the Mac beside it on top, and under them the two

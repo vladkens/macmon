@@ -45,6 +45,7 @@ use core_foundation::number::{
 use core_foundation::string::{
   CFString, CFStringCreateWithBytesNoCopy, CFStringGetCString, CFStringRef, kCFStringEncodingUTF8,
 };
+use core_foundation::url::{CFURL, CFURLRef, kCFURLVolumeTotalCapacityKey};
 use serde::Serialize;
 
 /// Error type used by low-level source helpers.
@@ -633,16 +634,34 @@ pub(crate) fn gpu_memory() -> Option<[u64; 2]> {
 
 // MARK: Uptime and battery
 
-/// Bytes free and in all of the startup disk, as `df /` shows them, or None when unavailable.
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+  static kCFURLVolumeAvailableCapacityForImportantUsageKey: CFStringRef;
+  fn CFURLCopyResourcePropertyForKey(
+    url: CFURLRef,
+    key: CFStringRef,
+    value: *mut CFTypeRef,
+    error: *mut c_void,
+  ) -> u8;
+}
+
+/// Bytes available on the startup disk, purgeable space included, and in all of it, as About This
+/// Mac shows them, or None when unavailable.
 pub(crate) fn disk_space() -> Option<[u64; 2]> {
-  let mut fs = MaybeUninit::<libc::statfs>::uninit();
-  let fs = match unsafe { libc::statfs(c"/".as_ptr(), fs.as_mut_ptr()) } {
-    0 => unsafe { fs.assume_init() },
-    _ => return None,
+  let url = CFURL::from_path("/", true)?;
+  let read = |key| {
+    let mut value: CFTypeRef = null();
+    let url = url.as_concrete_TypeRef();
+    if unsafe { CFURLCopyResourcePropertyForKey(url, key, &mut value, null_mut()) } == 0 {
+      return None;
+    }
+
+    let value = unsafe { CFType::wrap_under_create_rule(value) };
+    u64::try_from(value.downcast::<CFNumber>()?.to_i64()?).ok()
   };
 
-  let block = u64::from(fs.f_bsize);
-  Some([fs.f_bavail * block, fs.f_blocks * block])
+  let free = read(unsafe { kCFURLVolumeAvailableCapacityForImportantUsageKey })?;
+  Some([free, read(unsafe { kCFURLVolumeTotalCapacityKey })?])
 }
 
 /// The marketing name of the Mac, such as `MacBook Air (13-inch, M5)`, from the device tree, or

@@ -112,7 +112,7 @@ fn to_prometheus(m: &Metrics, soc: &SocInfo) -> String {
   gauge_any!(out, "net_out_bytes_per_second", "Bytes per second sent by the Ethernet and Wi-Fi interfaces", ?m.net_out);
   gauge_any!(out, "disk_read_bytes_per_second", "Bytes per second read from the disks", ?m.disk_read);
   gauge_any!(out, "disk_write_bytes_per_second", "Bytes per second written to the disks", ?m.disk_write);
-  gauge_any!(out, "disk_free_bytes", "Bytes free on the startup disk", ?m.disk_free);
+  gauge_any!(out, "disk_free_bytes", "Bytes available on the startup disk, purgeable space included", ?m.disk_free);
   gauge_any!(out, "disk_total_bytes", "Bytes in all of the startup disk", ?m.disk_total);
 
   gauge_any!(out, "uptime_seconds", "Seconds since boot", ?m.uptime);

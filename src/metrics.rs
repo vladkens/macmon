@@ -256,7 +256,8 @@ pub struct Metrics {
   pub disk_read: Option<u64>,
   /// Bytes per second written to the disks, or None when unavailable.
   pub disk_write: Option<u64>,
-  /// Bytes free on the startup disk, or None when unavailable.
+  /// Bytes available on the startup disk, purgeable space included, as About This Mac shows them,
+  /// read every 30 s, or None when unavailable.
   pub disk_free: Option<u64>,
   /// Bytes in all of the startup disk, or None when unavailable.
   pub disk_total: Option<u64>,
@@ -677,7 +678,13 @@ pub struct Sampler {
   /// macOS 27+, where `Energy Model` can freeze and catch up in one sample.
   em_freezes: bool,
   battery: bool,
+  /// Disk space and when it was read: it costs about 7 ms of system time, so it is read once in
+  /// `DISK_SPACE_EVERY`.
+  disk_space: Option<(Instant, Option<[u64; 2]>)>,
 }
+
+/// How long a reading of the disk space is kept.
+const DISK_SPACE_EVERY: Duration = Duration::from_secs(30);
 
 impl Sampler {
   /// Initialize hardware metric sources.
@@ -719,6 +726,7 @@ impl Sampler {
       smc_ram_keys: smc_sensors.ram_keys,
       em_freezes,
       battery: has_battery(),
+      disk_space: None,
     };
     sampler.reset_baselines();
     Ok(sampler)
@@ -1018,7 +1026,11 @@ impl Sampler {
     rs.battery_design_capacity_mah = battery.and_then(|x| x.design_capacity);
     rs.battery_design_cycles = battery.and_then(|x| x.design_cycles);
     rs.adapter_watts = battery.and_then(|x| x.adapter_watts);
-    [rs.disk_free, rs.disk_total] = disk_space().map_or([None; 2], |x| x.map(Some));
+
+    let fresh = self.disk_space.filter(|(at, _)| at.elapsed() < DISK_SPACE_EVERY);
+    let (at, disk) = fresh.unwrap_or_else(|| (Instant::now(), disk_space()));
+    self.disk_space = Some((at, disk));
+    [rs.disk_free, rs.disk_total] = disk.map_or([None; 2], |x| x.map(Some));
 
     let gpu_mem = gpu_memory();
     rs.gpu_mem_alloc = gpu_mem.map(|x| x[0]);
@@ -1205,6 +1217,7 @@ mod tests {
       smc_ram_keys: vec![],
       em_freezes: false,
       battery: false,
+      disk_space: None,
     }
   }
 
