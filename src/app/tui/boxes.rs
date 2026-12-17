@@ -341,8 +341,8 @@ impl App {
   }
 
   /// Key hints for the bottom border of the lowest box: `? | procs | mac | -/+ 1000ms` (no `procs`
-  /// while the list doesn't fit), `?` on the Mac page, or `enter keep | esc clear` while a filter
-  /// is typed.
+  /// while the list doesn't fit), `? | esc back` on the Mac page, or `enter keep | esc clear` while
+  /// a filter is typed.
   pub(super) fn footer_hints(&self) -> Vec<Vec<Span<'static>>> {
     if self.proc_view.typing() {
       return vec![hint("enter", "keep"), hint("esc", "clear")];
@@ -350,7 +350,7 @@ impl App {
 
     let mut hints = vec![hint("?", "")];
     if self.system {
-      return hints;
+      return vec![hint("?", ""), hint("esc", "back")];
     }
 
     if self.procs_fit {

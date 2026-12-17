@@ -60,7 +60,7 @@ const FILES: &[Key] = &[
 
 const BACK: &[Key] = &[("q", "back to the processes")];
 
-const MAC: &[Key] = &[("q", "back to the metrics")];
+const MAC: &[Key] = &[("esc m", "back to the metrics")];
 
 /// Last line of the help, centered after a blank one: `SUPPORT_TEXT` links to `SUPPORT_URL`.
 const SUPPORT_PREFIX: &str = "Like macmon? Support it: ";

@@ -16,14 +16,18 @@ use super::theme::{self, accent, dim, faint, gradient, heading, text};
 /// Cells of a label, the blank after it included.
 const LABEL_WIDTH: usize = 11;
 
-/// Cells of a bar.
+/// Cells of a bar, and its glyph: filled in a load color, the rest dim.
 const BAR_WIDTH: usize = 6;
+const BAR: &str = "■";
 
 /// Blank cells between the columns side by side: at most and at least.
 const GAP: [usize; 2] = [8, 3];
 
+/// A value and its unit, `""` for none: the units of a block line up after the values.
+type Value = (Vec<Span<'static>>, &'static str);
+
 /// A label and its value, None without a reading.
-type Row = (&'static str, Option<Vec<Span<'static>>>);
+type Row = (&'static str, Option<Value>);
 
 /// The value of sysctl `name`, empty when it can't be read.
 fn sysctl(name: &CStr) -> String {
@@ -41,18 +45,24 @@ pub(super) fn os_version() -> String {
   if version.is_empty() || build.is_empty() { version } else { format!("{version} ({build})") }
 }
 
-/// Time since boot: `3d 4h 12m`, the days and hours only when there are any.
+/// Time since boot: `3d 04h 12m`, the days and hours only when there are any; two digits after
+/// the first number, so the width changes only with it.
 fn format_uptime(secs: u64) -> String {
   let (days, hours, mins) = (secs / 86400, secs / 3600 % 24, secs / 60 % 60);
   match (days, hours) {
     (0, 0) => format!("{mins}m"),
-    (0, _) => format!("{hours}h {mins}m"),
-    _ => format!("{days}d {hours}h {mins}m"),
+    (0, _) => format!("{hours}h {mins:02}m"),
+    _ => format!("{days}d {hours:02}h {mins:02}m"),
   }
 }
 
-fn plain(value: String) -> Option<Vec<Span<'static>>> {
-  Some(vec![text(value)])
+/// `value` with `unit`.
+fn unit(value: String, unit: &'static str) -> Option<Value> {
+  Some((vec![text(value)], unit))
+}
+
+fn plain(value: String) -> Option<Value> {
+  unit(value, "")
 }
 
 /// `a of b`, or `a` alone without `b`.
@@ -61,24 +71,27 @@ fn of(a: u32, b: Option<u32>) -> String {
 }
 
 /// A bar filled to `full` (0–1) in the load color of `load`, the rest dim, then `value`.
-fn bar(full: f64, load: f64, value: String) -> Vec<Span<'static>> {
+fn bar(full: f64, load: f64, value: String) -> Value {
   let filled = (full.clamp(0.0, 1.0) * BAR_WIDTH as f64).round() as usize;
-  let fill = Span::styled("━".repeat(filled), gradient(load));
-  vec![fill, dim("━".repeat(BAR_WIDTH - filled)), text(format!(" {value}"))]
+  let fill = Span::styled(BAR.repeat(filled), gradient(load));
+  (vec![fill, dim(BAR.repeat(BAR_WIDTH - filled)), text(format!(" {value}"))], "")
 }
 
 fn spans_width(spans: &[Span]) -> usize {
   spans.iter().map(Span::width).sum()
 }
 
-/// A line per reading: the label faint after `indent`, then the value, the values right-aligned.
+/// A line per reading: the label faint after `indent`, then the value right-aligned and its unit
+/// left-aligned, so the numbers line up.
 fn rows(indent: &str, rows: Vec<Row>) -> Vec<Line<'static>> {
   let rows: Vec<_> = rows.into_iter().filter_map(|(label, value)| Some((label, value?))).collect();
-  let width = rows.iter().map(|(_, value)| spans_width(value)).max().unwrap_or(0);
-  let row = |(label, value): (&str, Vec<Span<'static>>)| {
+  let width = rows.iter().map(|(_, (value, _))| spans_width(value)).max().unwrap_or(0);
+  let units = rows.iter().map(|(_, (_, unit))| unit.len()).max().unwrap_or(0);
+  let row = |(label, (value, unit)): (&str, Value)| {
     let pad = width - spans_width(&value);
     let label = faint(format!("{indent}{label:<LABEL_WIDTH$}{:pad$}", ""));
-    Line::from([vec![label], value].concat())
+    let unit = if units == 0 { String::new() } else { format!(" {unit:<units$}") };
+    Line::from([vec![label], value, vec![text(unit)]].concat())
   };
   rows.into_iter().map(row).collect()
 }
@@ -149,34 +162,34 @@ impl App {
     parts.join(&sep)
   }
 
-  /// The name of the Mac, then macOS, the uptime and the disk.
+  /// The name of the Mac, then its model, macOS, the disk and the uptime.
   fn identity(&self) -> Vec<Line<'static>> {
     let (soc, m) = (&self.soc, &self.latest);
-    let header = match soc.mac_name.is_empty() {
-      true => Line::from(heading(soc.mac_model.clone())),
-      false => Line::from(vec![heading(soc.mac_name.clone()), dim(format!(" {}", soc.mac_model))]),
-    };
-
+    let named = !soc.mac_name.is_empty();
+    let header = heading(if named { soc.mac_name.clone() } else { soc.mac_model.clone() });
     let disk = m.disk_free.zip(m.disk_total).filter(|&(_, all)| all > 0).map(|(free, all)| {
       let used = 1.0 - free as f64 / all as f64;
       bar(used, used, format!("{} free of {}", format_mem(free), format_mem(all)))
     });
 
     let list = vec![
-      ("macOS", (!self.os.is_empty()).then(|| self.os.clone()).and_then(plain)),
-      ("Uptime", m.uptime.and_then(|x| plain(format_uptime(x)))),
+      ("Model", plain(soc.mac_model.clone()).filter(|_| named && !soc.mac_model.is_empty())),
+      ("macOS", plain(self.os.clone()).filter(|_| !self.os.is_empty())),
       ("Disk", disk),
+      ("Uptime", m.uptime.and_then(|x| plain(format_uptime(x)))),
     ];
-    [vec![header], rows("", list)].concat()
+    [vec![Line::from(header)], rows("", list)].concat()
   }
 
-  /// Chip (the cores of each kind with their top frequency, the memory) and Battery (charge, the
-  /// adapter while plugged in, health, capacity and cycles).
-  fn sections(&self) -> [Vec<Line<'static>>; 2] {
+  /// Chip (the cores of each kind with their top frequency, the memory) on the left; Battery (its
+  /// wear: health, capacity, cycles) and Power (the charge, the adapter while plugged in) one
+  /// under the other on the right, a blank line between them when `blank`.
+  fn sections(&self, blank: bool) -> [Vec<Line<'static>>; 2] {
     let (soc, m) = (&self.soc, &self.latest);
-    let cores = |n: u8, freqs: &[u32]| {
-      let top = freqs.iter().max().map(|&x| format!(" × {:.1} GHz", f64::from(x) / 1000.0));
-      plain(format!("{n}{}", top.unwrap_or_default())).filter(|_| n > 0)
+    let cores = |n: u8, freqs: &[u32]| match freqs.iter().max() {
+      _ if n == 0 => None,
+      Some(&top) => unit(format!("{n} × {:.1}", f64::from(top) / 1000.0), "GHz"),
+      None => plain(n.to_string()),
     };
     let tier = |t: &CpuTierInfo| {
       let label = match t.label.as_str() {
@@ -190,33 +203,40 @@ impl App {
     };
     let mut chip: Vec<Row> = soc.cpu_tiers.iter().map(tier).collect();
     chip.push(("GPU cores", cores(soc.gpu_cores, &soc.gpu_freqs)));
-    chip.push(("Memory", plain(format!("{} GB", soc.memory_gb)).filter(|_| soc.memory_gb > 0)));
-
-    let adapter = match (m.dc_in_power, m.adapter_watts) {
-      (Some(w), Some(rating)) => plain(format!("{w:.1}W of {rating}W")),
-      (Some(w), None) if w > 0.05 => plain(format!("{w:.1}W")),
-      _ => None,
-    };
+    chip.push(("Memory", unit(soc.memory_gb.to_string(), "GB").filter(|_| soc.memory_gb > 0)));
 
     // charge and health are levels: green full, red empty
     let level = |x: f64| bar(x, 1.0 - x, format!("{:>3.0}%", x * 100.0));
-    let charging = if m.battery_charging == Some(true) { " charging" } else { "" };
     let (now, new) = (m.battery_capacity_mah, m.battery_design_capacity_mah);
     let health = now.zip(new).filter(|&(_, new)| new > 0).map(|(a, b)| f64::from(a) / f64::from(b));
     let battery = vec![
-      ("Charge", m.battery_percent.map(|x| level(f64::from(x) / 100.0))),
-      ("Adapter", adapter),
       ("Health", health.map(level)),
-      ("Capacity", now.and_then(|x| plain(of(x, new) + " mAh"))),
+      ("Capacity", now.and_then(|x| unit(of(x, new), "mAh"))),
       ("Cycles", m.battery_cycles.and_then(|x| plain(of(x, m.battery_design_cycles)))),
     ];
 
-    [section("Chip", "", chip), section("Battery", charging, battery)]
+    // the power in 4 cells, so the row holds still
+    let adapter = match (m.dc_in_power, m.adapter_watts) {
+      (Some(w), Some(rating)) => plain(format!("{w:>4.1}W of {rating}W")),
+      (Some(w), None) if w > 0.05 => plain(format!("{w:>4.1}W")),
+      _ => None,
+    };
+
+    let charging = if m.battery_charging == Some(true) { " charging" } else { "" };
+    let power = vec![
+      ("Charge", m.battery_percent.map(|x| level(f64::from(x) / 100.0))),
+      ("Adapter", adapter),
+    ];
+
+    let right = [section("Battery", "", battery), section("Power", charging, power)];
+    let right: Vec<_> = right.into_iter().filter(|x| !x.is_empty()).collect();
+    let gap = if blank { vec![Line::default()] } else { vec![] };
+    [section("Chip", "", chip), right.join(&gap[..])]
   }
 
-  /// The chip (when `logo`) with the name of the Mac beside it on top, and under them Chip and
-  /// Battery side by side in `width` cells or one under the other, a blank line between them when
-  /// `blank`.
+  /// The chip (when `logo`) with the name of the Mac beside it on top, and under them the two
+  /// columns of sections side by side in `width` cells or one under the other, a blank line
+  /// between sections when `blank`.
   fn arrange(&self, width: u16, logo: bool, blank: bool) -> Block {
     let mut block = Block::default();
     let name = self.soc.chip_name.strip_prefix("Apple ").unwrap_or(&self.soc.chip_name);
@@ -226,7 +246,7 @@ impl App {
     block.put((0, 0), logo);
 
     let top = block.size.1 + 1;
-    let [left, right] = self.sections();
+    let [left, right] = self.sections(blank);
     let room = usize::from(width).saturating_sub(widest(&left) + widest(&right));
     let at = match room >= GAP[1] {
       true => (cells(widest(&left) + room.min(GAP[0])), top),

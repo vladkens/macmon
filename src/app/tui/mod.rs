@@ -1189,6 +1189,7 @@ mod tests {
     let file = TempConfig::new("m_shows_the_mac_in_place_of_the_metrics_and_the_list");
     let mut app = with_procs(saving_app(&file), varied_procs());
     app.soc.mac_name = "MacBook Air (13-inch, M5)".into();
+    app.soc.mac_model = "Mac17,3".into();
     app.os = "27.2.1 (26B131)".into();
     app.update_metrics(Metrics {
       uptime: Some(3 * 86400 + 4 * 3600 + 12 * 60),
@@ -1209,23 +1210,24 @@ mod tests {
     let buf = render_buffer(&mut app, 120, 40);
     let text = screen_text(&buf);
     assert!(row(&buf, 0).starts_with("╭─ Apple M3 Pro (6E+6P+18GPU 36GB) ─"), "{}", row(&buf, 0));
-    assert!(row(&buf, 39).ends_with("─── ? ─╯"), "{}", row(&buf, 39));
+    assert!(row(&buf, 39).ends_with("─── ? | esc back ─╯"), "{}", row(&buf, 39));
 
-    // the values right-aligned in each block
+    // the numbers right-aligned in each block, the units after them
     for fact in [
       "─┤  M3 Pro  ├─",
       "MacBook Air (13-inch, M5) ",
+      "Model                       Mac17,3",
       "macOS               27.2.1 (26B131)",
-      "Uptime                    3d 4h 12m",
-      "Disk       ━━━━━━ 126G free of 926G",
-      "GPU cores     18",
+      "Disk       ■■■■■■ 126G free of 926G",
+      "Uptime                   3d 04h 12m",
+      "GPU cores  18   ",
       "Memory     36 GB",
-      "Battery charging",
-      "Charge          ━━━━━━  87%",
-      "Adapter        34.6W of 58W",
-      "Health          ━━━━━━  93%",
+      "Health      ■■■■■■  93%",
       "Capacity   4310 of 4629 mAh",
-      "Cycles          142 of 1000",
+      "Cycles      142 of 1000",
+      "Power charging",
+      "Charge      ■■■■■■  87%",
+      "Adapter    34.6W of 58W",
     ] {
       assert!(text.contains(fact), "{fact}");
     }
@@ -1241,7 +1243,7 @@ mod tests {
 
     assert!(!file.path().exists(), "nothing saved");
     assert!(app.handle_key(key('?')).is_continue());
-    assert!(render_to_string(&mut app, 120, 40).contains("q       back to the metrics"));
+    assert!(render_to_string(&mut app, 120, 40).contains("esc m   back to the metrics"));
 
     // `q` closes the help, then goes back, as Esc, `m` and Tab do
     assert!(app.handle_key(key('q')).is_continue() && app.handle_key(key('q')).is_continue());
@@ -1265,7 +1267,7 @@ mod tests {
       let buf = render_buffer(&mut app, width, 30);
       let rows: Vec<String> = (0..30).map(|y| row(&buf, y)).collect();
       let find = |text| rows.iter().position(|row| row.contains(text)).unwrap();
-      (find("Chip"), find("Battery"))
+      (find("Chip"), find("Power"))
     };
     let (chip, battery) = at(80);
     assert_eq!(chip, battery);
