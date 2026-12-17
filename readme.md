@@ -83,7 +83,7 @@ Options:
 
 ### Interactive mode
 
-Run `macmon` without a subcommand to open the terminal UI: the metric boxes on top, the disk and network rates under them and the process list below. Press `m` for the Mac: its chip, displays, macOS, disk space, battery health and the power of the adapter; `m` or `esc` goes back. Press `?` in the app to see the keys.
+Run `macmon` without a subcommand to open the terminal UI: the metric boxes on top, the disk and network rates under them and the process list below. Press `m` for the Mac: its chip, macOS, disk space, battery health and the power of the adapter; `m` or `esc` goes back. Press `?` in the app to see the keys.
 
 POWER in the process list is the CPU power of a process plus its share of the GPU power, which macmon splits between processes by their GPU time. The share is an estimate, as good as the GPU time macOS records: under very long GPU jobs, such as `macmon stress gpu`, most of it goes to WindowServer. Other users' processes show `-`: their CPU energy isn't readable without root.
 
