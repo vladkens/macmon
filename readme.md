@@ -83,7 +83,7 @@ Options:
 
 ### Interactive mode
 
-Run `macmon` without a subcommand to open the terminal UI: the metric boxes on top and the process list below. Press `?` in the app to see the keys.
+Run `macmon` without a subcommand to open the terminal UI: the metric boxes on top, the disk and network rates under them and the process list below. Press `2` for the second page: the Mac, its macOS, disk space, battery wear and the power of the adapter, the memory and the display; `1` goes back. Press `?` in the app to see the keys.
 
 POWER in the process list is the CPU power of a process plus its share of the GPU power, which macmon splits between processes by their GPU time. The share is an estimate, as good as the GPU time macOS records: under very long GPU jobs, such as `macmon stress gpu`, most of it goes to WindowServer. Other users' processes show `-`: their CPU energy isn't readable without root.
 
@@ -251,7 +251,7 @@ On a Mac without a battery, system power (`sys_power`) comes from the power supp
 
 ### Output format
 
-The `pipe` command and the HTTP `/json` endpoint return the same metrics. Floats are rounded to six decimal places. Network, disk, uptime, battery, wired and compressed memory are data only: there, in Prometheus and in `macmon debug`, not in the TUI. In a macOS VM (`"vm": true` in the `soc` object of `pipe --soc-info` and `/json`) power and frequencies read 0, temperatures `null` and fans are empty:
+The `pipe` command and the HTTP `/json` endpoint return the same metrics. Floats are rounded to six decimal places. In a macOS VM (`"vm": true` in the `soc` object of `pipe --soc-info` and `/json`) power and frequencies read 0, temperatures `null` and fans are empty:
 
 <details>
 <summary>JSON example</summary>
@@ -329,6 +329,8 @@ The `pipe` command and the HTTP `/json` endpoint return the same metrics. Floats
   "net_out": 20544, // Bytes per second sent by the Ethernet and Wi-Fi interfaces, null without one
   "disk_read": 1048576, // Bytes per second read from the disks, without disk images, null when unavailable
   "disk_write": 262144, // Bytes per second written to the disks, without disk images, null when unavailable
+  "disk_free": 135291469824, // Bytes free on the startup disk, as `df /` shows, null when unavailable
+  "disk_total": 994610155520, // Bytes in all of the startup disk, null when unavailable
   "uptime": 273600, // Seconds since boot, null when unavailable
   "battery_percent": 87, // Battery charge (0–100), null without a battery
   "battery_charging": true, // null without a battery
@@ -336,6 +338,8 @@ The `pipe` command and the HTTP `/json` endpoint return the same metrics. Floats
   "battery_cycles": 9, // Charge cycles, null without a battery
   "battery_capacity_mah": 4467, // Capacity at full charge, mAh, null without a battery
   "battery_design_capacity_mah": 4629, // Capacity when new, mAh, null without a battery
+  "battery_design_cycles": 1000, // Charge cycles the battery is rated for, null without a battery or a rating
+  "adapter_watts": 58, // Rated power of the connected power adapter, Watts, null without one
   "gpu_mem_alloc": 2902786048, // Bytes of system memory allocated by the GPU, null when unavailable
   "gpu_mem_in_use": 1056669696, // Bytes of system memory in use by the GPU, null when unavailable
 }
@@ -343,7 +347,7 @@ The `pipe` command and the HTTP `/json` endpoint return the same metrics. Floats
 
 </details>
 
-`dc_in_power` is the power coming in from the power adapter, about 0 on battery. `display_power` is the power of the built-in display's backlight. Both are data only, not in the TUI, and `null` on Macs that don't report them.
+`dc_in_power` is the power coming in from the power adapter, about 0 on battery. `display_power` is the power of the built-in display's backlight. Both are `null` on Macs that don't report them.
 
 ### Active and scaled ratios
 

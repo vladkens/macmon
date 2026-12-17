@@ -21,6 +21,8 @@ pub(super) enum Screen {
   Metrics,
   /// The metrics and the process list.
   Procs,
+  /// Page 2.
+  System,
   /// The open files of a process (`i`).
   Files,
 }
@@ -42,9 +44,9 @@ const METRICS: &[Key] = &[
   ("p", "show / hide the processes"),
   ("v", "graph / gauge"),
   ("r", "usage weighted by frequency (freq) or not (raw)"),
-  ("- +", "update interval"),
-  ("q", "quit"),
 ];
+
+const EVERY: &[Key] = &[("1 2", "pages"), ("- +", "update interval"), ("q", "quit")];
 
 const FILES: &[Key] = &[
   ("/", "filter"),
@@ -64,18 +66,19 @@ const SUPPORT_URL: &str = "https://buymeacoffee.com/vladkens";
 impl Screen {
   fn title(self) -> &'static str {
     match self {
-      Self::Metrics => "macmon",
+      Self::Metrics | Self::System => "macmon",
       Self::Procs => "processes",
       Self::Files => "open files",
     }
   }
 
   /// Keys of this screen first, then of the one under it, a blank line after each group.
-  fn keys(self) -> &'static [&'static [Key]] {
+  fn keys(self) -> &'static [&'static [&'static [Key]]] {
     match self {
-      Self::Metrics => &[METRICS],
-      Self::Procs => &[PROCS, METRICS],
-      Self::Files => &[FILES, BACK],
+      Self::Metrics => &[&[METRICS, EVERY]],
+      Self::Procs => &[&[PROCS], &[METRICS, EVERY]],
+      Self::System => &[&[EVERY]],
+      Self::Files => &[&[FILES], &[BACK]],
     }
   }
 }
@@ -84,8 +87,8 @@ impl Screen {
 fn lines(screen: Screen) -> Vec<Line<'static>> {
   let row = |&(k, what): &Key| Line::from(vec![theme::key(format!("{k:<8}")), text(what)]);
   let mut lines = vec![];
-  for keys in screen.keys() {
-    lines.extend(keys.iter().map(row));
+  for group in screen.keys() {
+    lines.extend(group.iter().copied().flatten().map(row));
     lines.push(Line::default());
   }
 

@@ -13,9 +13,9 @@ use crate::shared::{
 };
 use crate::sources::{
   IOHIDSensors, IOReport, IOReportIteratorItem, SMC, SocInfo, battery, cfio_get_residencies,
-  cfio_watts, cpu_load_ticks, disk_bytes, get_soc_info, gpu_memory, has_battery, libc_swap,
-  memory_pressure_level, memory_pressure_percent, memory_pressure_raw, memory_status_raw,
-  net_bytes, ram, sysctl_str, uptime_secs,
+  cfio_watts, cpu_load_ticks, disk_bytes, disk_space, get_soc_info, gpu_memory, has_battery,
+  libc_swap, memory_pressure_level, memory_pressure_percent, memory_pressure_raw,
+  memory_status_raw, net_bytes, ram, sysctl_str, uptime_secs,
 };
 
 type WithError<T> = Result<T, Box<dyn std::error::Error>>;
@@ -256,6 +256,10 @@ pub struct Metrics {
   pub disk_read: Option<u64>,
   /// Bytes per second written to the disks, or None when unavailable.
   pub disk_write: Option<u64>,
+  /// Bytes free on the startup disk, or None when unavailable.
+  pub disk_free: Option<u64>,
+  /// Bytes in all of the startup disk, or None when unavailable.
+  pub disk_total: Option<u64>,
   /// Seconds since boot, or None when unavailable.
   pub uptime: Option<u64>,
   /// Battery charge in percent (0–100), or None without a battery.
@@ -270,6 +274,10 @@ pub struct Metrics {
   pub battery_capacity_mah: Option<u32>,
   /// Battery capacity when new in mAh, or None without a battery.
   pub battery_design_capacity_mah: Option<u32>,
+  /// Charge cycles the battery is rated for, or None without a battery or a rating.
+  pub battery_design_cycles: Option<u32>,
+  /// Rated power of the connected power adapter in Watts, or None without one.
+  pub adapter_watts: Option<u32>,
   /// Bytes of system memory the GPU has allocated, or None when unavailable, as in a VM.
   pub gpu_mem_alloc: Option<u64>,
   /// Bytes of system memory the GPU has in use, or None when unavailable, as in a VM.
@@ -1008,6 +1016,9 @@ impl Sampler {
     rs.battery_cycles = battery.and_then(|x| x.cycles);
     rs.battery_capacity_mah = battery.and_then(|x| x.capacity);
     rs.battery_design_capacity_mah = battery.and_then(|x| x.design_capacity);
+    rs.battery_design_cycles = battery.and_then(|x| x.design_cycles);
+    rs.adapter_watts = battery.and_then(|x| x.adapter_watts);
+    [rs.disk_free, rs.disk_total] = disk_space().map_or([None; 2], |x| x.map(Some));
 
     let gpu_mem = gpu_memory();
     rs.gpu_mem_alloc = gpu_mem.map(|x| x[0]);

@@ -141,7 +141,7 @@ pub(super) struct MemoryStore {
 }
 
 impl MemoryStore {
-  pub(super) fn push(&mut self, value: MemMetrics) {
+  pub(super) fn push(&mut self, value: &MemMetrics) {
     self.items.insert(0, value.pressure_percent.map_or(value.ram_usage, u64::from));
     self.items.truncate(HISTORY_LEN);
 
@@ -272,7 +272,7 @@ mod tests {
     for i in 0..HISTORY_LEN + 10 {
       power.push(i as f64);
       freq.push(FreqSample::new(1000, 0.25, 0.5));
-      mem.push(MemMetrics { ram_total: 100, ram_usage: i as u64, ..Default::default() });
+      mem.push(&MemMetrics { ram_total: 100, ram_usage: i as u64, ..Default::default() });
       temp.push(Some(i as f32 + 1.0));
     }
 

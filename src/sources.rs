@@ -148,6 +148,7 @@ unsafe extern "C" {
   fn IORegistryEntryCreateCFProperties(entry: u32, properties: *mut CFMutableDictionaryRef, allocator: CFAllocatorRef, options: u32) -> i32;
   fn IORegistryEntryCreateCFProperty(entry: u32, key: CFStringRef, allocator: CFAllocatorRef, options: u32) -> CFTypeRef;
   fn IORegistryEntrySearchCFProperty(entry: u32, plane: *const i8, key: CFStringRef, allocator: CFAllocatorRef, options: u32) -> CFTypeRef;
+  fn IORegistryEntryFromPath(mainPort: u32, path: *const i8) -> u32;
   fn IOObjectRelease(obj: u32) -> u32;
 }
 
@@ -632,6 +633,37 @@ pub(crate) fn gpu_memory() -> Option<[u64; 2]> {
 
 // MARK: Uptime and battery
 
+/// Bytes free and in all of the startup disk, as `df /` shows them, or None when unavailable.
+pub(crate) fn disk_space() -> Option<[u64; 2]> {
+  let mut fs = MaybeUninit::<libc::statfs>::uninit();
+  let fs = match unsafe { libc::statfs(c"/".as_ptr(), fs.as_mut_ptr()) } {
+    0 => unsafe { fs.assume_init() },
+    _ => return None,
+  };
+
+  let block = u64::from(fs.f_bsize);
+  Some([fs.f_bavail * block, fs.f_blocks * block])
+}
+
+/// The marketing name of the Mac, such as `MacBook Air (13-inch, M5)`, from the device tree, or
+/// None when unavailable.
+pub(crate) fn mac_name() -> Option<String> {
+  let entry = unsafe { IORegistryEntryFromPath(0, c"IODeviceTree:/product".as_ptr()) };
+  if entry == 0 {
+    return None;
+  }
+
+  let props = cfio_get_props(entry, String::new()).ok();
+  unsafe { IOObjectRelease(entry) };
+  let name = props.and_then(|x| {
+    let name = cfdict_data(x, "product-name");
+    unsafe { CFRelease(x as _) };
+    name
+  })?;
+  let name = String::from_utf8_lossy(&name).trim_end_matches('\0').to_string();
+  (!name.is_empty()).then_some(name)
+}
+
 /// Seconds since boot.
 pub(crate) fn uptime_secs() -> Option<u64> {
   let boot: libc::timeval = sysctl_mib(&[libc::CTL_KERN, libc::KERN_BOOTTIME])?;
@@ -651,6 +683,10 @@ pub(crate) struct Battery {
   pub(crate) capacity: Option<u32>,
   /// Capacity when new in mAh.
   pub(crate) design_capacity: Option<u32>,
+  /// Cycles the battery is rated for.
+  pub(crate) design_cycles: Option<u32>,
+  /// Rated power of the connected adapter in Watts.
+  pub(crate) adapter_watts: Option<u32>,
 }
 
 /// As in `pmset -g batt`: on Apple Silicon `CurrentCapacity` is the percent, not mAh. The
@@ -664,14 +700,20 @@ fn battery_from(props: CFDictionaryRef) -> Option<Battery> {
   let data = cfdict_get_val(props, "BatteryData").filter(is_dict);
   let num = |key| cfnum_get_i64(props, key).or_else(|| cfnum_get_i64(data? as _, key));
   let count = |key| num(key).and_then(|x| u32::try_from(x).ok());
+  // the last adapter stays in `AdapterDetails` after it is unplugged
+  let plugged = cfdict_get_bool(props, "ExternalConnected")?;
+  let adapter = cfdict_get_val(props, "AdapterDetails").filter(|x| plugged && is_dict(x));
+  let watts = adapter.and_then(|x| cfnum_get_i64(x as _, "Watts")).filter(|&x| x > 0);
 
   Some(Battery {
     percent: u8::try_from(cfnum_get_i64(props, "CurrentCapacity")?).ok()?,
     charging: cfdict_get_bool(props, "IsCharging")?,
-    plugged: cfdict_get_bool(props, "ExternalConnected")?,
+    plugged,
     cycles: count("CycleCount"),
     capacity: count("AppleRawMaxCapacity"),
     design_capacity: count("DesignCapacity"),
+    design_cycles: count("DesignCycleCount9C"),
+    adapter_watts: watts.and_then(|x| u32::try_from(x).ok()),
   })
 }
 
@@ -707,6 +749,8 @@ pub(crate) fn has_battery() -> bool {
 pub struct SocInfo {
   /// Apple hardware model identifier, such as `Mac14,7`.
   pub mac_model: String,
+  /// Marketing name of the Mac, such as `MacBook Air (13-inch, M5)`, empty when unknown.
+  pub mac_name: String,
   /// Human-readable chip name.
   pub chip_name: String,
   /// Installed unified memory size in GiB.
@@ -1165,7 +1209,8 @@ fn load_soc_info() -> WithError<SocInfo> {
   }
 
   let freqs = has_pmgr.then_some((ecpu_freqs, pcpu_freqs, gpu_freqs));
-  Ok(SocInfo { vm: in_vm(), ..soc_info_from(hw, freqs)? })
+  let mac_name = mac_name().unwrap_or_default();
+  Ok(SocInfo { vm: in_vm(), mac_name, ..soc_info_from(hw, freqs)? })
 }
 
 /// Whether macOS runs in a virtual machine: `kern.hv_vmm_present` is 1 there, 0 or absent on a Mac.

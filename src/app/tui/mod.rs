@@ -7,6 +7,7 @@ mod kill;
 mod layout;
 mod proc_view;
 mod store;
+mod system;
 mod theme;
 mod widgets;
 
@@ -366,11 +367,18 @@ pub struct App {
   info: Option<Info>,
   /// The kill popup (`k`) for the selected process.
   kill: Kill,
+
+  /// Whether page 2 (`2`) is on screen in place of the metrics and the process list.
+  system: bool,
+  /// The latest sample, for page 2 and the disk and network rates.
+  latest: Metrics,
+  /// macOS version and build, such as `27.2.1 (26B131)`.
+  os: String,
 }
 
 impl App {
   pub fn new() -> WithError<Self> {
-    Ok(Self::from_parts(SocInfo::new()?, Config::load()))
+    Ok(Self { os: system::os_version(), ..Self::from_parts(SocInfo::new()?, Config::load()) })
   }
 
   /// App for the chip `soc` with the settings `cfg`. The CPU clusters come from the chip, so the
@@ -382,7 +390,7 @@ impl App {
     Self { cfg, soc, clusters, proc_view, ..Default::default() }
   }
 
-  fn update_metrics(&mut self, data: Metrics) {
+  fn update_metrics(&mut self, mut data: Metrics) {
     self.cpu_power.push(data.cpu_power as f64);
     self.gpu_power.push(data.gpu_power as f64);
     self.ane_power.push(data.ane_power as f64);
@@ -395,9 +403,10 @@ impl App {
 
     self.cpu_temp.push(data.temp.cpu_temp_avg);
     self.gpu_temp.push(data.temp.gpu_temp_avg);
-    self.fans.push(data.fans);
+    self.fans.push(std::mem::take(&mut data.fans));
 
-    self.mem.push(data.memory);
+    self.mem.push(&data.memory);
+    self.latest = data;
   }
 
   fn procs_visible(&self) -> bool {
@@ -504,6 +513,11 @@ impl App {
     match key.code {
       KeyCode::Char('q') => return ControlFlow::Break(()),
       KeyCode::Char('?') => self.help = true,
+      KeyCode::Char('1') => self.system = false,
+      KeyCode::Char('2') => self.system = true,
+      KeyCode::Tab | KeyCode::BackTab => self.system = !self.system,
+      // the settings of page 1
+      KeyCode::Char('r' | 'p' | 'v') if self.system => {}
       KeyCode::Char('r') => self.cfg.toggle_ratio_mode(),
       KeyCode::Char('+') => self.cfg.inc_interval(),
       KeyCode::Char('=') => self.cfg.inc_interval(), // fallback to press without shift
@@ -581,7 +595,7 @@ impl App {
   fn layout_frame(&mut self, area: Rect) -> LayoutPlan {
     self.procs_fit = layout::procs_fit(area);
     let plan = self.layout(area);
-    self.set_procs_visible(plan.proc.is_some());
+    self.set_procs_visible(plan.proc.is_some() && !self.system);
     plan
   }
 
@@ -589,8 +603,13 @@ impl App {
     let plan = self.layout_frame(f.area());
 
     // the key hints go on the lowest box: the process box, or the metrics box without it
-    self.render_metrics_box(f, &plan);
-    if let Some(r) = plan.proc {
+    if self.system {
+      self.render_system(f, f.area());
+    } else {
+      self.render_metrics_box(f, &plan);
+    }
+
+    if let Some(r) = plan.proc.filter(|_| !self.system) {
       self.render_proc_box(f, r);
       self.info.iter_mut().for_each(|info| info.render(f, r, self.proc_view.paused));
       self.kill.render(f, r);
@@ -600,6 +619,7 @@ impl App {
     if self.help {
       let screen = match (&self.info, self.procs_visible()) {
         (Some(_), _) => Screen::Files,
+        _ if self.system => Screen::System,
         (None, true) => Screen::Procs,
         (None, false) => Screen::Metrics,
       };
@@ -1163,6 +1183,106 @@ mod tests {
     let buf = render_buffer(&mut app, 40, 50);
     assert!(screen_text(&buf).contains("Like macmon"));
     assert!(!buf.content.iter().any(|cell| cell.symbol().contains("\x1b]8")));
+  }
+
+  #[test]
+  fn two_shows_the_facts_in_place_of_the_metrics_and_the_list() {
+    let file = TempConfig::new("two_shows_the_facts_in_place_of_the_metrics_and_the_list");
+    let mut app = with_procs(saving_app(&file), varied_procs());
+    app.soc.mac_name = "MacBook Air (13-inch, M5)".into();
+    app.os = "27.2.1 (26B131)".into();
+    app.update_metrics(Metrics {
+      uptime: Some(3 * 86400 + 4 * 3600 + 12 * 60),
+      disk_free: Some(126 << 30),
+      disk_total: Some(926 << 30),
+      battery_percent: Some(87),
+      battery_charging: Some(true),
+      battery_cycles: Some(142),
+      battery_design_cycles: Some(1000),
+      battery_capacity_mah: Some(4310),
+      battery_design_capacity_mah: Some(4629),
+      dc_in_power: Some(34.6),
+      adapter_watts: Some(58),
+      ..test_metrics()
+    });
+
+    assert!(app.handle_key(key('2')).is_continue());
+    let buf = render_buffer(&mut app, 120, 40);
+    let text = screen_text(&buf);
+    assert!(
+      row(&buf, 0).starts_with("╭─ Apple M3 Pro (6E+6P+18GPU 36GB) ─ 1 | 2 ─"),
+      "{}",
+      row(&buf, 0)
+    );
+    assert!(row(&buf, 39).ends_with("─ ? | -/+ 1000ms ─╯"), "{}", row(&buf, 39));
+    for fact in [
+      "MacBook Air (13-inch, M5) ",
+      "macOS       27.2.1 (26B131)",
+      "Uptime      3d 4h 12m",
+      "Disk        126G free of 926G",
+      "Charge      87% · charging",
+      "Cycles      142 of 1000",
+      "Capacity    4310 of 4629 mAh",
+      "Adapter     34.6W of 58W",
+    ] {
+      assert!(text.contains(fact), "{fact}");
+    }
+
+    // no list, no box of a metric, no reading without a source
+    assert!(!app.procs_visible() && !text.contains("WindowServer") && !text.contains("E-CPU"));
+    assert!(!text.contains("Display") && !text.contains("Wired"));
+
+    // the keys of page 1 do nothing; `1` and Tab switch back
+    for c in ['p', 'v', 'r'] {
+      assert!(app.handle_key(key(c)).is_continue());
+    }
+
+    assert!(!file.path().exists(), "nothing saved");
+    assert!(app.handle_key(key('?')).is_continue());
+    assert!(render_to_string(&mut app, 120, 40).contains("1 2     pages"));
+    assert!(press(&mut app, KeyCode::Esc).is_continue() && app.handle_key(key('1')).is_continue());
+    assert!(render_to_string(&mut app, 120, 40).contains("E-CPU") && app.procs_visible());
+    assert!(press(&mut app, KeyCode::Tab).is_continue() && app.system);
+    assert!(press(&mut app, KeyCode::Tab).is_continue() && !app.system);
+  }
+
+  #[test]
+  fn the_facts_draw_in_any_window() {
+    let mut app = test_app_with(|m| (m.uptime, m.battery_percent) = (Some(60), Some(50)));
+    assert!(app.handle_key(key('2')).is_continue());
+    for (width, height) in (0..90).step_by(7).flat_map(|w| (0..30).map(move |h| (w, h))) {
+      render_buffer(&mut app, width, height); // must not panic
+    }
+
+    // side by side, or one column under the other when they don't fit
+    let mut at = |width| {
+      let buf = render_buffer(&mut app, width, 30);
+      let rows: Vec<String> = (0..30).map(|y| row(&buf, y)).collect();
+      let find = |text| rows.iter().position(|row| row.contains(text)).unwrap();
+      (find("System"), find("Battery"))
+    };
+    let (system, battery) = at(80);
+    assert_eq!(system, battery);
+    let (system, battery) = at(30);
+    assert!(system < battery);
+  }
+
+  #[test]
+  fn the_metrics_box_shows_the_disk_and_network_rates_on_its_bottom_border() {
+    let mut app = test_app_with(|m| {
+      (m.disk_read, m.disk_write) = (Some(6 << 20), Some(1 << 20));
+      (m.net_in, m.net_out) = (Some(825 << 10), Some(10 << 10));
+    });
+    let buf = render_buffer(&mut app, 200, 50);
+    let border = row(&buf, PROC_Y - 1);
+    assert!(
+      border.starts_with("╰─ disk 6M/s read 1M/s write ─ net 825K/s in 10K/s out ──"),
+      "{border}"
+    );
+
+    // a part without its readings is left out
+    let mut app = test_app_with(|m| m.net_in = Some(1));
+    assert!(row(&render_buffer(&mut app, 200, 50), PROC_Y - 1).starts_with("╰────"));
   }
 
   #[test]

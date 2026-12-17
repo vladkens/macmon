@@ -347,17 +347,17 @@ impl App {
       return vec![hint("enter", "keep"), hint("esc", "clear")];
     }
 
+    let interval = hint("-/+", format!("{}ms", self.cfg.interval()));
+    if self.system {
+      return vec![hint("?", ""), interval];
+    }
+
     let mut hints = vec![hint("?", "")];
     if self.procs_fit {
       hints.push(hint("p", "procs"));
     }
 
-    let interval = format!("{}ms", self.cfg.interval());
-    hints.extend([
-      hint("v", "view"),
-      hint("r", self.cfg.ratio_mode.label()),
-      hint("-/+", interval),
-    ]);
+    hints.extend([hint("v", "view"), hint("r", self.cfg.ratio_mode.label()), interval]);
     hints
   }
 
@@ -387,14 +387,16 @@ impl App {
     }
 
     let hints = if plan.proc.is_none() { self.footer_hints() } else { vec![] };
-    render_bottom_border(f, area, hints, |_| vec![]);
+    render_bottom_border(f, area, hints, |_| self.io_text());
   }
 
-  /// Chip as in the original UI (`Apple M3 Pro (6E+6P+18GPU 36GB)`) left, `macmon vX` right; the
-  /// version gives way to the chip.
-  fn metrics_titles(&self) -> Titles<'static> {
+  /// Chip as in the original UI (`Apple M3 Pro (6E+6P+18GPU 36GB)`) and the pages (`1 | 2`, the
+  /// one on screen bold, the other a key) left, `macmon vX` right; the version gives way first.
+  pub(super) fn metrics_titles(&self) -> Titles<'static> {
     let version = format!("{} v{}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
-    Titles::new(self.chip_title()).right(text(version))
+    let page = |name, on| vec![if on { heading(name) } else { theme::key(name) }];
+    let pages = join([page("1", !self.system), page("2", self.system)]);
+    Titles::new(self.chip_title()).left(pages).right(text(version))
   }
 
   /// `Apple M3 Pro (6E+6P+18GPU 36GB)`, the details in parentheses dim. Core counts come from the

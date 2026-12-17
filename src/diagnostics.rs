@@ -12,9 +12,10 @@ use crate::shared::{
 use crate::sources::{
   HwInfo, IOHIDSensors, IOReport, IOServiceIterator, SMC, battery, cfdict_data, cfdict_keys,
   cfio_get_props, cfio_get_residencies, cfio_integer_value, cfio_watts, cpu_cluster_types,
-  disk_bytes, get_dvfs_mhz, gpu_memory, hw_from_profiler_report, hw_native, is_pmgr_node,
-  libc_swap, memory_pressure_level, memory_pressure_percent, memory_pressure_raw,
-  memory_status_raw, net_bytes, profiler_report, ram, sysctl_str, sysctl_u32, uptime_secs,
+  disk_bytes, disk_space, get_dvfs_mhz, gpu_memory, hw_from_profiler_report, hw_native,
+  is_pmgr_node, libc_swap, mac_name, memory_pressure_level, memory_pressure_percent,
+  memory_pressure_raw, memory_status_raw, net_bytes, profiler_report, ram, sysctl_str, sysctl_u32,
+  uptime_secs,
 };
 
 type WithError<T> = Result<T, Box<dyn std::error::Error>>;
@@ -143,6 +144,8 @@ pub fn print_debug() -> WithError<()> {
   print_divider("System");
   println!("Network bytes in, out: {:?}", net_bytes());
   println!("Disk bytes read, written: {:?}", disk_bytes());
+  println!("Disk bytes free, total: {:?}", disk_space());
+  println!("Mac name: {:?}", mac_name());
   println!("Uptime seconds: {:?}", uptime_secs());
   println!("Battery: {:?}", battery());
   println!("GPU memory bytes allocated, in use: {:?}", gpu_memory());
