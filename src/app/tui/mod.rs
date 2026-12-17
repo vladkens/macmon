@@ -878,16 +878,19 @@ mod tests {
     let mut cfg = Config::default();
     cfg.proc_sort = ProcSort::Power;
     let mut app = App::from_parts(soc, cfg);
+
     let mut seed = 7u32;
     let mut noise = move || {
       seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
       (seed >> 16) as f32 / 65_536.0
     };
+
     for i in 0..240 {
       let t = i as f32;
       let e = (0.35 + 0.2 * (t / 6.0).sin() + 0.25 * noise()).clamp(0.05, 0.95);
       let pc = (0.6 + 0.25 * (t / 9.0).sin() + 0.2 * noise()).clamp(0.05, 0.98);
       let g = (0.55 + 0.3 * (t / 13.0).cos() + 0.15 * noise()).clamp(0.05, 0.98);
+
       let mut m = test_metrics();
       m.temp =
         TempMetrics { cpu_temp_avg: Some(48.0 + 30.0 * pc), gpu_temp_avg: Some(42.0 + 25.0 * g) };
@@ -898,17 +901,21 @@ mod tests {
         swap_usage: 1 << 30,
         pressure_level: Some(0),
         pressure_percent: Some((35.0 + 30.0 * (t / 30.0).sin().abs()) as u8),
+        ..Default::default()
       };
+
       m.cpu_tiers = vec![cpu_tier("P", 3900, e * 0.9, e), cpu_tier("S", 4600, pc * 0.95, pc)];
       m.gpu_freq_mhz = 1578;
       m.gpu_scaled_ratio = g * 0.9;
       m.gpu_active_ratio = g;
+
       m.cpu_power = 3.0 + 28.0 * pc;
       m.gpu_power = 1.0 + 22.0 * g;
       m.ane_power = 0.6 + 0.5 * (t / 4.0).sin().abs();
       m.ram_power = 0.6 + 2.0 * pc;
       m.chip_power = m.cpu_power + m.gpu_power + m.ane_power + m.ram_power;
       m.sys_power = m.chip_power + 9.0;
+
       m.fans = vec![FanMetric {
         name: "fan0".to_string(),
         rpm: (1800.0 + 2400.0 * pc) as u32,
@@ -916,8 +923,10 @@ mod tests {
       }];
       app.update_metrics(m);
     }
+
     let (w, h) = (92, 27);
     render_buffer(&mut app, w, h);
+
     let proc =
       |pid: i32, name: &str, user: &str, cpu: f32, mins: u64, mem_mb: u64, power, gpu| ProcInfo {
         pid,

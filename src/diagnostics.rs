@@ -12,9 +12,9 @@ use crate::shared::{
 use crate::sources::{
   HwInfo, IOHIDSensors, IOReport, IOServiceIterator, SMC, battery, cfdict_data, cfdict_keys,
   cfio_get_props, cfio_get_residencies, cfio_integer_value, cfio_watts, cpu_cluster_types,
-  disk_bytes, get_dvfs_mhz, gpu_memory, hw_from_profiler_report, hw_native, is_pmgr_node, libc_ram,
+  disk_bytes, get_dvfs_mhz, gpu_memory, hw_from_profiler_report, hw_native, is_pmgr_node,
   libc_swap, memory_pressure_level, memory_pressure_percent, memory_pressure_raw,
-  memory_status_raw, net_bytes, profiler_report, sysctl_str, sysctl_u32, uptime_secs,
+  memory_status_raw, net_bytes, profiler_report, ram, sysctl_str, sysctl_u32, uptime_secs,
 };
 
 type WithError<T> = Result<T, Box<dyn std::error::Error>>;
@@ -125,8 +125,11 @@ pub fn print_debug() -> WithError<()> {
   println!("{:<18} {}", "number_processors", procs.as_deref().unwrap_or("-"));
 
   print_divider("Memory");
-  match libc_ram() {
-    Ok((used, total)) => println!("RAM  used={used} bytes total={total} bytes"),
+  match ram() {
+    Ok([used, total, wired, compressed]) => {
+      println!("RAM  used={used} bytes total={total} bytes");
+      println!("RAM  wired={wired} bytes compressed={compressed} bytes");
+    }
     Err(err) => println!("RAM  error={err}"),
   }
   match libc_swap() {
@@ -141,7 +144,7 @@ pub fn print_debug() -> WithError<()> {
   println!("Network bytes in, out: {:?}", net_bytes());
   println!("Disk bytes read, written: {:?}", disk_bytes());
   println!("Uptime seconds: {:?}", uptime_secs());
-  println!("Battery percent, charging, plugged in: {:?}", battery());
+  println!("Battery: {:?}", battery());
   println!("GPU memory bytes allocated, in use: {:?}", gpu_memory());
 
   print_divider("AppleARMIODevice");

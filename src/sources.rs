@@ -35,8 +35,8 @@ use core_foundation::boolean::CFBoolean;
 use core_foundation::data::{CFDataGetBytes, CFDataGetLength, CFDataGetTypeID, CFDataRef};
 use core_foundation::dictionary::{
   CFDictionary, CFDictionaryCreate, CFDictionaryCreateMutableCopy, CFDictionaryGetCount,
-  CFDictionaryGetKeysAndValues, CFDictionaryGetValue, CFDictionaryRef, CFDictionarySetValue,
-  CFMutableDictionary, CFMutableDictionaryRef, kCFTypeDictionaryKeyCallBacks,
+  CFDictionaryGetKeysAndValues, CFDictionaryGetTypeID, CFDictionaryGetValue, CFDictionaryRef,
+  CFDictionarySetValue, CFMutableDictionary, CFMutableDictionaryRef, kCFTypeDictionaryKeyCallBacks,
   kCFTypeDictionaryValueCallBacks,
 };
 use core_foundation::number::{
@@ -420,7 +420,14 @@ pub(crate) fn cpu_load_ticks() -> Option<Vec<[u32; 4]>> {
 
 /// Read used and total RAM in bytes via libc/mach APIs.
 pub fn libc_ram() -> WithError<(u64, u64)> {
+  ram().map(|x| (x[0], x[1]))
+}
+
+/// Used, total, wired and compressed RAM in bytes. The last two are Activity Monitor's numbers:
+/// `wire_count` and the pages the compressor occupies.
+pub(crate) fn ram() -> WithError<[u64; 4]> {
   let (mut usage, mut total) = (0u64, 0u64);
+  let (wired, compressed);
 
   unsafe {
     let mut name = [libc::CTL_HW, libc::HW_MEMSIZE];
@@ -466,9 +473,12 @@ pub fn libc_ram() -> WithError<(u64, u64)> {
       - stats.purgeable_count as u64
       - stats.external_page_count as u64)
       * page_size_kb;
+
+    wired = stats.wire_count as u64 * page_size_kb;
+    compressed = stats.compressor_page_count as u64 * page_size_kb;
   }
 
-  Ok((usage, total))
+  Ok([usage, total, wired, compressed])
 }
 
 /// Read used and total swap in bytes via libc sysctl.
@@ -629,19 +639,40 @@ pub(crate) fn uptime_secs() -> Option<u64> {
   now.checked_sub(boot.tv_sec as u64)
 }
 
-/// Percent, whether it is charging and whether external power is connected, from the properties
-/// of `AppleSmartBattery`. As in `pmset -g batt`: on Apple Silicon `CurrentCapacity` is the
-/// percent, not mAh.
-fn battery_from(props: CFDictionaryRef) -> Option<(u8, bool, bool)> {
+/// The internal battery, from the properties of `AppleSmartBattery`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Battery {
+  pub(crate) percent: u8,
+  pub(crate) charging: bool,
+  /// External power is connected, charging or not.
+  pub(crate) plugged: bool,
+  pub(crate) cycles: Option<u32>,
+  /// Capacity at full charge in mAh.
+  pub(crate) capacity: Option<u32>,
+  /// Capacity when new in mAh.
+  pub(crate) design_capacity: Option<u32>,
+}
+
+/// As in `pmset -g batt`: on Apple Silicon `CurrentCapacity` is the percent, not mAh. The
+/// capacities in mAh are read beside it, then under `BatteryData`, where macOS 27 keeps them.
+fn battery_from(props: CFDictionaryRef) -> Option<Battery> {
   if !battery_installed(props) {
     return None;
   }
-  let percent = u8::try_from(cfnum_get_i64(props, "CurrentCapacity")?).ok()?;
-  Some((
-    percent,
-    cfdict_get_bool(props, "IsCharging")?,
-    cfdict_get_bool(props, "ExternalConnected")?,
-  ))
+
+  let is_dict = |x: &CFTypeRef| unsafe { CFGetTypeID(*x) == CFDictionaryGetTypeID() };
+  let data = cfdict_get_val(props, "BatteryData").filter(is_dict);
+  let num = |key| cfnum_get_i64(props, key).or_else(|| cfnum_get_i64(data? as _, key));
+  let count = |key| num(key).and_then(|x| u32::try_from(x).ok());
+
+  Some(Battery {
+    percent: u8::try_from(cfnum_get_i64(props, "CurrentCapacity")?).ok()?,
+    charging: cfdict_get_bool(props, "IsCharging")?,
+    plugged: cfdict_get_bool(props, "ExternalConnected")?,
+    cycles: count("CycleCount"),
+    capacity: count("AppleRawMaxCapacity"),
+    design_capacity: count("DesignCapacity"),
+  })
 }
 
 /// Whether `AppleSmartBattery` describes a real battery. Desktops can publish the service too:
@@ -656,8 +687,8 @@ fn cfdict_get_bool(props: CFDictionaryRef, key: &str) -> Option<bool> {
   Some(bool::from(unsafe { CFBoolean::wrap_under_get_rule(val as _) }))
 }
 
-/// Percent, charging and plugged in state of the internal battery, or None on a desktop.
-pub(crate) fn battery() -> Option<(u8, bool, bool)> {
+/// The internal battery, or None on a desktop.
+pub(crate) fn battery() -> Option<Battery> {
   read_services("AppleSmartBattery", |_, props| battery_from(props)).pop()
 }
 
@@ -1883,13 +1914,40 @@ mod tests {
     let charging = (key("IsCharging"), CFBoolean::false_value().as_CFType());
     let plugged = (key("ExternalConnected"), CFBoolean::true_value().as_CFType());
     let read = |pairs: &[(CFType, CFType)]| {
-      battery_from(CFDictionary::from_CFType_pairs(pairs).as_concrete_TypeRef())
+      let battery = battery_from(CFDictionary::from_CFType_pairs(pairs).as_concrete_TypeRef());
+      battery.map(|x| (x.percent, x.charging, x.plugged))
     };
 
     assert_eq!(read(&[percent(87), charging.clone(), plugged.clone()]), Some((87, false, true)));
     assert_eq!(read(&[percent(87), charging.clone()]), None);
     assert_eq!(read(&[percent(87), plugged.clone()]), None);
     assert_eq!(read(&[percent(-1), charging, plugged]), None);
+  }
+
+  #[test]
+  fn battery_wear_is_beside_the_percent_or_under_battery_data() {
+    let key = |x| CFString::new(x).as_CFType();
+    let num = |x, v: i32| (key(x), CFNumber::from(v).as_CFType());
+    let state = [
+      num("CurrentCapacity", 100),
+      (key("IsCharging"), CFBoolean::false_value().as_CFType()),
+      (key("ExternalConnected"), CFBoolean::true_value().as_CFType()),
+    ];
+    let wear = |extra: &[(CFType, CFType)]| {
+      let dict = CFDictionary::from_CFType_pairs(&[&state[..], extra].concat());
+      let battery = battery_from(dict.as_concrete_TypeRef()).unwrap();
+      (battery.cycles, battery.capacity, battery.design_capacity)
+    };
+
+    // MacBook Air M2 (Mac14,7, macOS 27.2): the capacities are under BatteryData
+    let data = [num("AppleRawMaxCapacity", 3943), num("DesignCapacity", 5103)];
+    let nested = (key("BatteryData"), CFDictionary::from_CFType_pairs(&data).as_CFType());
+    assert_eq!(wear(&[num("CycleCount", 678), nested]), (Some(678), Some(3943), Some(5103)));
+
+    let flat =
+      [num("CycleCount", 9), num("AppleRawMaxCapacity", 4469), num("DesignCapacity", 4629)];
+    assert_eq!(wear(&flat), (Some(9), Some(4469), Some(4629)));
+    assert_eq!(wear(&[num("BatteryData", 1)]), (None, None, None));
   }
 
   #[test]
@@ -1918,7 +1976,8 @@ mod tests {
       flag("BatteryInstalled", true),
     ]);
     assert!(battery_installed(laptop.as_concrete_TypeRef()));
-    assert_eq!(battery_from(laptop.as_concrete_TypeRef()), Some((0, false, true)));
+    let battery = battery_from(laptop.as_concrete_TypeRef()).unwrap();
+    assert_eq!((battery.percent, battery.charging, battery.plugged), (0, false, true));
 
     // older macOS without the key: unchanged, counts as a battery
     let no_key = dict(&[percent, flag("IsCharging", false), flag("ExternalConnected", true)]);

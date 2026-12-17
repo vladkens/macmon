@@ -95,22 +95,32 @@ fn to_prometheus(m: &Metrics, soc: &SocInfo) -> String {
   }
 
   let mut out = String::new();
+
   gauge_any!(out, "cpu_temp_celsius", "Average CPU temperature in Celsius", ?m.temp.cpu_temp_avg);
   gauge_any!(out, "gpu_temp_celsius", "Average GPU temperature in Celsius", ?m.temp.gpu_temp_avg);
+
   gauge_any!(out, "memory_ram_total_bytes", "Total RAM in bytes", m.memory.ram_total);
   gauge_any!(out, "memory_ram_used_bytes", "Used RAM in bytes", m.memory.ram_usage);
   gauge_any!(out, "memory_swap_total_bytes", "Total swap in bytes", m.memory.swap_total);
   gauge_any!(out, "memory_swap_used_bytes", "Used swap in bytes", m.memory.swap_usage);
   gauge_any!(out, "memory_pressure_level", "Memory pressure: 0 normal, 1 warning, 2 critical", ?m.memory.pressure_level);
   gauge_any!(out, "memory_pressure_percent", "Memory pressure in percent, as in Activity Monitor", ?m.memory.pressure_percent);
+  gauge_any!(out, "memory_ram_wired_bytes", "Wired RAM in bytes", ?m.memory.ram_wired);
+  gauge_any!(out, "memory_ram_compressed_bytes", "Compressed RAM in bytes", ?m.memory.ram_compressed);
+
   gauge_any!(out, "net_in_bytes_per_second", "Bytes per second received by the Ethernet and Wi-Fi interfaces", ?m.net_in);
   gauge_any!(out, "net_out_bytes_per_second", "Bytes per second sent by the Ethernet and Wi-Fi interfaces", ?m.net_out);
   gauge_any!(out, "disk_read_bytes_per_second", "Bytes per second read from the disks", ?m.disk_read);
   gauge_any!(out, "disk_write_bytes_per_second", "Bytes per second written to the disks", ?m.disk_write);
+
   gauge_any!(out, "uptime_seconds", "Seconds since boot", ?m.uptime);
   gauge_any!(out, "battery_percent", "Battery charge in percent", ?m.battery_percent);
   gauge_any!(out, "battery_charging", "1 while the battery is charging, 0 otherwise", ?m.battery_charging.map(u8::from));
   gauge_any!(out, "battery_plugged", "1 while external power is connected, 0 on battery", ?m.battery_plugged.map(u8::from));
+  gauge_any!(out, "battery_cycles", "Battery charge cycles", ?m.battery_cycles);
+  gauge_any!(out, "battery_capacity_mah", "Battery capacity at full charge in mAh", ?m.battery_capacity_mah);
+  gauge_any!(out, "battery_design_capacity_mah", "Battery capacity when new in mAh", ?m.battery_design_capacity_mah);
+
   gauge_any!(out, "cpu_scaled_ratio", "Combined frequency-scaled CPU ratio (0–1), weighted by core count", m.cpu_scaled_ratio);
   gauge_any!(out, "cpu_usage_ratio", "DEPRECATED: use macmon_cpu_scaled_ratio", m.cpu_scaled_ratio);
   gauge_any!(out, "cpu_active_ratio", "Combined CPU active residency ratio (not frequency-scaled, 0–1), weighted by core count", m.cpu_active_ratio);
@@ -122,13 +132,16 @@ fn to_prometheus(m: &Metrics, soc: &SocInfo) -> String {
   gauge_any!(out, "pcpu_scaled_ratio", "DEPRECATED: use macmon_cpu_tier_scaled_ratio. Highest CPU tier frequency-scaled ratio (0–1)", m.pcpu_scaled_ratio);
   gauge_any!(out, "pcpu_usage_ratio", "DEPRECATED: use macmon_cpu_tier_scaled_ratio", m.pcpu_scaled_ratio);
   gauge_any!(out, "pcpu_active_ratio", "DEPRECATED: use macmon_cpu_tier_active_ratio. Highest CPU tier active residency ratio (not frequency-scaled, 0–1)", m.pcpu_active_ratio);
+
   tiers_mac!(out, "cpu_tier_freq_mhz", "CPU tier frequency in MHz", freq_mhz);
   tiers_any!(out, "cpu_tier_scaled_ratio", "CPU tier frequency-scaled ratio (0–1)", scaled_ratio);
   tiers_any!(out, "cpu_tier_active_ratio", "CPU tier active residency ratio (not frequency-scaled, 0–1)", active_ratio);
+
   gauge_mac!(out, "gpu_freq_mhz", "GPU frequency in MHz", m.gpu_freq_mhz);
   gauge_any!(out, "gpu_scaled_ratio", "GPU frequency-scaled ratio (0–1)", m.gpu_scaled_ratio);
   gauge_any!(out, "gpu_usage_ratio", "DEPRECATED: use macmon_gpu_scaled_ratio", m.gpu_scaled_ratio);
   gauge_any!(out, "gpu_active_ratio", "GPU active residency ratio (not frequency-scaled, 0–1)", m.gpu_active_ratio);
+
   gauge_mac!(out, "cpu_power_watts", "CPU power consumption in Watts", m.cpu_power);
   gauge_mac!(out, "gpu_power_watts", "GPU power consumption in Watts", m.gpu_power);
   gauge_mac!(out, "ane_power_watts", "Apple Neural Engine power consumption in Watts", m.ane_power);
@@ -141,8 +154,10 @@ fn to_prometheus(m: &Metrics, soc: &SocInfo) -> String {
   gauge_mac!(out, "gpu_ram_power_watts", "DEPRECATED: GPU RAM power consumption in Watts", m.gpu_ram_power);
   gauge_mac!(out, "dc_in_power_watts", "Power adapter input in Watts", ?m.dc_in_power);
   gauge_mac!(out, "display_power_watts", "Built-in display backlight power in Watts", ?m.display_power);
+
   gauge_any!(out, "gpu_memory_alloc_bytes", "System memory allocated by the GPU in bytes", ?m.gpu_mem_alloc);
   gauge_any!(out, "gpu_memory_in_use_bytes", "System memory in use by the GPU in bytes", ?m.gpu_mem_in_use);
+
   if !m.fans.is_empty() {
     gauge_head!(out, "fan_speed_rpm", "Fan speed in revolutions per minute");
     let fan_speed_rpm = metric_name!("fan_speed_rpm");
@@ -654,6 +669,23 @@ mod tests {
   }
 
   #[test]
+  fn memory_split_only_with_a_value() {
+    let json = |metrics: &Metrics| -> serde_json::Value {
+      serde_json::from_str(&to_json(metrics, &SocInfo::default())).unwrap()
+    };
+    let mut metrics = Metrics::default();
+    let output = to_prometheus(&metrics, &SocInfo::default());
+    assert!(!output.contains("_wired_") && !output.contains("_compressed_"));
+    assert_eq!(json(&metrics)["memory"]["ram_wired"], serde_json::Value::Null);
+
+    (metrics.memory.ram_wired, metrics.memory.ram_compressed) = (Some(3 << 30), Some(1 << 30));
+    let output = to_prometheus(&metrics, &SocInfo::default());
+    assert!(output.contains("macmon_memory_ram_wired_bytes{chip=\"\"} 3221225472\n"));
+    assert!(output.contains("macmon_memory_ram_compressed_bytes{chip=\"\"} 1073741824\n"));
+    assert_eq!(json(&metrics)["memory"]["ram_compressed"], serde_json::json!(1 << 30));
+  }
+
+  #[test]
   fn net_and_disk_gauges_only_with_a_value() {
     let mut metrics = Metrics::default();
     let output = to_prometheus(&metrics, &SocInfo::default());
@@ -688,12 +720,17 @@ mod tests {
     metrics.uptime = Some(3600);
     (metrics.battery_percent, metrics.battery_charging) = (Some(87), Some(true));
     metrics.battery_plugged = Some(false);
+    (metrics.battery_cycles, metrics.battery_capacity_mah) = (Some(678), Some(3943));
+    metrics.battery_design_capacity_mah = Some(5103);
     let output = to_prometheus(&metrics, &SocInfo::default());
     for line in [
       "macmon_uptime_seconds{chip=\"\"} 3600\n",
       "macmon_battery_percent{chip=\"\"} 87\n",
       "macmon_battery_charging{chip=\"\"} 1\n",
       "macmon_battery_plugged{chip=\"\"} 0\n",
+      "macmon_battery_cycles{chip=\"\"} 678\n",
+      "macmon_battery_capacity_mah{chip=\"\"} 3943\n",
+      "macmon_battery_design_capacity_mah{chip=\"\"} 5103\n",
     ] {
       assert!(output.contains(line), "{line}");
     }

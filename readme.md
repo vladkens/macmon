@@ -11,6 +11,8 @@
 
 `macmon` is a sudoless performance monitor for Apple Silicon Macs. It reads real-time CPU / GPU / ANE power usage, temperatures, and memory stats through a private macOS API — the same data `powermetrics` exposes — without requiring root access.
 
+Used by exo, Beszel and [other open-source projects](#-used-by).
+
 <div align="center">
   <img src="https://github.com/vladkens/macmon/blob/assets/macmon-v0.9.png?raw=true" alt="preview" />
 </div>
@@ -249,7 +251,7 @@ On a Mac without a battery, system power (`sys_power`) comes from the power supp
 
 ### Output format
 
-The `pipe` command and the HTTP `/json` endpoint return the same metrics. Floats are rounded to six decimal places. Network, disk, uptime and battery are data only: there, in Prometheus and in `macmon debug`, not in the TUI. In a macOS VM (`"vm": true` in the `soc` object of `pipe --soc-info` and `/json`) power and frequencies read 0, temperatures `null` and fans are empty:
+The `pipe` command and the HTTP `/json` endpoint return the same metrics. Floats are rounded to six decimal places. Network, disk, uptime, battery, wired and compressed memory are data only: there, in Prometheus and in `macmon debug`, not in the TUI. In a macOS VM (`"vm": true` in the `soc` object of `pipe --soc-info` and `/json`) power and frequencies read 0, temperatures `null` and fans are empty:
 
 <details>
 <summary>JSON example</summary>
@@ -268,6 +270,8 @@ The `pipe` command and the HTTP `/json` endpoint return the same metrics. Floats
     "swap_usage": 2602434560, // Bytes
     "pressure_level": 0, // Kernel memory pressure level: 0 normal, 1 warning, 2 critical, null when unavailable
     "pressure_percent": 25, // Memory pressure as in Activity Monitor (0–100), null when unavailable
+    "ram_wired": 4110204928, // Wired memory as in Activity Monitor, bytes, null when unavailable
+    "ram_compressed": 2602434560, // Compressed memory as in Activity Monitor, bytes, null when unavailable
   },
   "fans": [
     { "name": "fan0", "rpm": 999, "max_rpm": 4900 },
@@ -329,6 +333,9 @@ The `pipe` command and the HTTP `/json` endpoint return the same metrics. Floats
   "battery_percent": 87, // Battery charge (0–100), null without a battery
   "battery_charging": true, // null without a battery
   "battery_plugged": true, // External power connected, charging or not, null without a battery
+  "battery_cycles": 9, // Charge cycles, null without a battery
+  "battery_capacity_mah": 4467, // Capacity at full charge, mAh, null without a battery
+  "battery_design_capacity_mah": 4629, // Capacity when new, mAh, null without a battery
   "gpu_mem_alloc": 2902786048, // Bytes of system memory allocated by the GPU, null when unavailable
   "gpu_mem_in_use": 1056669696, // Bytes of system memory in use by the GPU, null when unavailable
 }
@@ -455,6 +462,20 @@ htop and btop are good general monitors, and htop is lighter. On Apple Silicon, 
 - A process filter with queries (`mem:>1g`, `app:safari`), open files and sockets of a process.
 
 Compared with htop 3.5.3 and btop 1.4.8 on macOS 27.
+
+## 🧩 Used by
+
+| Project | Stars | What it is | What it gets from `macmon` |
+| --- | --- | --- | --- |
+| [exo](https://github.com/exo-explore/exo) | ![stars](https://badges.ws/github/stars/exo-explore/exo) | Connects your devices into a cluster that runs AI models | GPU load, power and temperature of each Mac |
+| [Beszel](https://github.com/henrygd/beszel) | ![stars](https://badges.ws/github/stars/henrygd/beszel) | Lightweight server monitoring with history and alerts | GPU load, power and temperature on Apple Silicon |
+| [MTPLX](https://github.com/youssofal/MTPLX) | ![stars](https://badges.ws/github/stars/youssofal/MTPLX) | Mac app that runs large language models fast | CPU, GPU and temperatures during benchmarks |
+| [Zabbix templates](https://github.com/zabbix/community-templates/tree/main/Operating_Systems/Mac_OS/template_macos_macmon) | ![stars](https://badges.ws/github/stars/zabbix/community-templates) | Community templates for the Zabbix monitoring system | Every metric of the Apple Silicon template |
+| [laya-coreml](https://github.com/mizorewww/laya-coreml) | ![stars](https://badges.ws/github/stars/mizorewww/laya-coreml) | Runs the Laya decision model on Core ML and the Neural Engine | System power in energy benchmarks |
+| [sparkDash](https://github.com/MiaAI-Lab/sparkDash) | ![stars](https://badges.ws/github/stars/MiaAI-Lab/sparkDash) | Web dashboard for NVIDIA DGX Spark machines, Macs and PCs | CPU, GPU and RAM of the Macs |
+| [Cores](https://github.com/Levminer/cores) | ![stars](https://badges.ws/github/stars/Levminer/cores) | Hardware monitor with remote access | Apple Silicon sensors, linked as a Rust library |
+
+[Weights & Biases](https://github.com/wandb/wandb) ![stars](https://badges.ws/github/stars/wandb/wandb) based its Apple Silicon GPU monitor on `macmon`'s code, and [Unsloth](https://github.com/unslothai/unsloth) ![stars](https://badges.ws/github/stars/unslothai/unsloth) follows the same approach in Unsloth Studio.
 
 ## 🔍 See also
 
