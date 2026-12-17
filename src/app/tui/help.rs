@@ -21,7 +21,7 @@ pub(super) enum Screen {
   Metrics,
   /// The metrics and the process list.
   Procs,
-  /// Page 2.
+  /// The Mac page.
   System,
   /// The open files of a process (`i`).
   Files,
@@ -42,12 +42,13 @@ const PROCS: &[Key] = &[
 
 const METRICS: &[Key] = &[
   ("p", "show / hide the processes"),
+  ("m", "the Mac: chip, disk, battery"),
   ("v", "graph / gauge"),
-  ("r", "usage weighted by frequency (freq) or not (raw)"),
+  ("r", "usage weighted by frequency or not"),
   ("- +", "update interval"),
 ];
 
-const EVERY: &[Key] = &[("1 2", "pages"), ("q", "quit")];
+const EVERY: &[Key] = &[("q", "quit")];
 
 const FILES: &[Key] = &[
   ("/", "filter"),
@@ -58,6 +59,8 @@ const FILES: &[Key] = &[
 ];
 
 const BACK: &[Key] = &[("q", "back to the processes")];
+
+const MAC: &[Key] = &[("q", "back to the metrics")];
 
 /// Last line of the help, centered after a blank one: `SUPPORT_TEXT` links to `SUPPORT_URL`.
 const SUPPORT_PREFIX: &str = "Like macmon? Support it: ";
@@ -78,7 +81,7 @@ impl Screen {
     match self {
       Self::Metrics => &[&[METRICS, EVERY]],
       Self::Procs => &[&[PROCS], &[METRICS, EVERY]],
-      Self::System => &[&[EVERY]],
+      Self::System => &[&[MAC]],
       Self::Files => &[&[FILES], &[BACK]],
     }
   }

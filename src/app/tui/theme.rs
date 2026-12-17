@@ -15,7 +15,7 @@ pub(super) const TEXT: Color = Color::Reset;
 /// The key in a hint or a button: cyan (ANSI 6), which no value uses (green, yellow and red are
 /// load, blue is links).
 pub(super) const KEY: Color = Color::Cyan;
-/// The chip and the section names of page 2: magenta (ANSI 5), which nothing else uses.
+/// The chip and the section names of the Mac page: magenta (ANSI 5), which nothing else uses.
 pub(super) const ACCENT: Color = Color::Magenta;
 /// Selected process row: reverse video over the default colors, so the row reads as one bar
 /// instead of reversing each load color in it.
@@ -33,7 +33,7 @@ pub(super) fn heading<'a>(text: impl Into<Cow<'a, str>>) -> Span<'a> {
   Span::styled(text, Style::new().fg(TEXT).add_modifier(Modifier::BOLD))
 }
 
-/// A section name of page 2: bold, in `ACCENT`.
+/// A section name of the Mac page: bold, in `ACCENT`.
 pub(super) fn accent<'a>(text: impl Into<Cow<'a, str>>) -> Span<'a> {
   Span::styled(text, Style::new().fg(ACCENT).add_modifier(Modifier::BOLD))
 }

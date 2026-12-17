@@ -83,7 +83,7 @@ Options:
 
 ### Interactive mode
 
-Run `macmon` without a subcommand to open the terminal UI: the metric boxes on top, the disk and network rates under them and the process list below. Press `2` for the second page: the Mac and its chip, macOS, disk space, memory, battery health and the power of the adapter, the memory and the display; `1` goes back. Press `?` in the app to see the keys.
+Run `macmon` without a subcommand to open the terminal UI: the metric boxes on top, the disk and network rates under them and the process list below. Press `m` for the Mac: its chip, macOS, disk space, battery health and the power of the adapter; `m` or `esc` goes back. Press `?` in the app to see the keys.
 
 POWER in the process list is the CPU power of a process plus its share of the GPU power, which macmon splits between processes by their GPU time. The share is an estimate, as good as the GPU time macOS records: under very long GPU jobs, such as `macmon stress gpu`, most of it goes to WindowServer. Other users' processes show `-`: their CPU energy isn't readable without root.
 
@@ -251,7 +251,7 @@ On a Mac without a battery, system power (`sys_power`) comes from the power supp
 
 ### Output format
 
-The `pipe` command and the HTTP `/json` endpoint return the same metrics. Floats are rounded to six decimal places. In a macOS VM (`"vm": true` in the `soc` object of `pipe --soc-info` and `/json`) power and frequencies read 0, temperatures `null` and fans are empty:
+The `pipe` command and the HTTP `/json` endpoint return the same metrics. Floats are rounded to six decimal places. Wired and compressed memory are data only: there, in Prometheus and in `macmon debug`, not in the TUI. In a macOS VM (`"vm": true` in the `soc` object of `pipe --soc-info` and `/json`) power and frequencies read 0, temperatures `null` and fans are empty:
 
 <details>
 <summary>JSON example</summary>
@@ -347,7 +347,7 @@ The `pipe` command and the HTTP `/json` endpoint return the same metrics. Floats
 
 </details>
 
-`dc_in_power` is the power coming in from the power adapter, about 0 on battery. `display_power` is the power of the built-in display's backlight. Both are `null` on Macs that don't report them.
+`dc_in_power` is the power coming in from the power adapter, about 0 on battery. `display_power` is the power of the built-in display's backlight, data only, not in the TUI. Both are `null` on Macs that don't report them.
 
 ### Active and scaled ratios
 

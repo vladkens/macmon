@@ -1,5 +1,4 @@
-//! Page 2 (`2`): what the Mac is, its battery and the readings that have no box of their own, as a
-//! fetch tool shows them.
+//! The Mac page (`m`): what the Mac is, its disk and battery, as a fetch tool shows them.
 
 use std::ffi::CStr;
 use std::ptr::null_mut;
@@ -61,32 +60,35 @@ fn of(a: u32, b: Option<u32>) -> String {
   b.map_or(a.to_string(), |b| format!("{a} of {b}"))
 }
 
-/// A bar filled to `full` (0–1) in the load color of `load`, then `value`.
+/// A bar filled to `full` (0–1) in the load color of `load`, the rest dim, then `value`.
 fn bar(full: f64, load: f64, value: String) -> Vec<Span<'static>> {
   let filled = (full.clamp(0.0, 1.0) * BAR_WIDTH as f64).round() as usize;
   let fill = Span::styled("━".repeat(filled), gradient(load));
-  vec![fill, dim("─".repeat(BAR_WIDTH - filled)), text(format!(" {value}"))]
+  vec![fill, dim("━".repeat(BAR_WIDTH - filled)), text(format!(" {value}"))]
 }
 
-/// A line per reading: the label faint after `indent`, then the value.
+fn spans_width(spans: &[Span]) -> usize {
+  spans.iter().map(Span::width).sum()
+}
+
+/// A line per reading: the label faint after `indent`, then the value, the values right-aligned.
 fn rows(indent: &str, rows: Vec<Row>) -> Vec<Line<'static>> {
-  let row = |(label, value): Row| {
-    Some(Line::from([vec![faint(format!("{indent}{label:<LABEL_WIDTH$}"))], value?].concat()))
+  let rows: Vec<_> = rows.into_iter().filter_map(|(label, value)| Some((label, value?))).collect();
+  let width = rows.iter().map(|(_, value)| spans_width(value)).max().unwrap_or(0);
+  let row = |(label, value): (&str, Vec<Span<'static>>)| {
+    let pad = width - spans_width(&value);
+    let label = faint(format!("{indent}{label:<LABEL_WIDTH$}{:pad$}", ""));
+    Line::from([vec![label], value].concat())
   };
-  rows.into_iter().filter_map(row).collect()
+  rows.into_iter().map(row).collect()
 }
 
-/// The section name, then its rows indented; nothing without a reading.
-fn section(name: &'static str, list: Vec<Row>) -> Vec<Line<'static>> {
+/// The section name with a faint `note` after it, then its rows indented; nothing without a
+/// reading.
+fn section(name: &'static str, note: &'static str, list: Vec<Row>) -> Vec<Line<'static>> {
   let lines = rows("  ", list);
-  if lines.is_empty() { lines } else { [vec![Line::from(accent(name))], lines].concat() }
-}
-
-/// The sections one under another, a blank line between them when `blank`.
-fn column(sections: [Vec<Line<'static>>; 2], blank: bool) -> Vec<Line<'static>> {
-  let sections: Vec<_> = sections.into_iter().filter(|x| !x.is_empty()).collect();
-  let gap = if blank { vec![Line::default()] } else { vec![] };
-  sections.join(&gap[..])
+  let head = Line::from(vec![accent(name), faint(note)]);
+  if lines.is_empty() { lines } else { [vec![head], lines].concat() }
 }
 
 /// A chip with `name` on it.
@@ -128,9 +130,9 @@ impl Block {
 
 impl App {
   /// `disk   6M/s read   1M/s write ─ net 825K/s in  10K/s out` for the bottom border of the
-  /// metrics box, from the latest sample; the rates take 4 cells, so the line holds still. A part
-  /// without its readings is left out.
-  pub(super) fn io_text(&self) -> Vec<Span<'static>> {
+  /// metrics box, from the latest sample, in `room` cells: the rates take 4 cells, so the line
+  /// holds still, and a part that doesn't fit or has no readings is left out whole.
+  pub(super) fn io_text(&self, room: usize) -> Vec<Span<'static>> {
     let m = &self.latest;
     let rate = |x: u64, what| [text(format!(" {:>4}/s", format_mem(x))), faint(format!(" {what}"))];
     let part = |name, (a, a_name), (b, b_name)| {
@@ -138,8 +140,13 @@ impl App {
     };
     let disk = part("disk", (m.disk_read, "read"), (m.disk_write, "write"));
     let net = part("net", (m.net_in, "in"), (m.net_out, "out"));
-    let parts: Vec<_> = [disk, net].into_iter().flatten().collect();
-    parts.join(&dim(" ─ "))
+    let mut parts: Vec<_> = [disk, net].into_iter().flatten().collect();
+    let sep = dim(" ─ ");
+    while spans_width(&parts.join(&sep)) > room {
+      parts.pop();
+    }
+
+    parts.join(&sep)
   }
 
   /// The name of the Mac, then macOS, the uptime and the disk.
@@ -163,8 +170,9 @@ impl App {
     [vec![header], rows("", list)].concat()
   }
 
-  /// Chip and Memory, then Battery and Power.
-  fn sections(&self) -> [[Vec<Line<'static>>; 2]; 2] {
+  /// Chip (the cores of each kind with their top frequency, the memory) and Battery (charge, the
+  /// adapter while plugged in, health, capacity and cycles).
+  fn sections(&self) -> [Vec<Line<'static>>; 2] {
     let (soc, m) = (&self.soc, &self.latest);
     let cores = |n: u8, freqs: &[u32]| {
       let top = freqs.iter().max().map(|&x| format!(" × {:.1} GHz", f64::from(x) / 1000.0));
@@ -182,26 +190,7 @@ impl App {
     };
     let mut chip: Vec<Row> = soc.cpu_tiers.iter().map(tier).collect();
     chip.push(("GPU cores", cores(soc.gpu_cores, &soc.gpu_freqs)));
-
-    let size = |x: Option<u64>| x.and_then(|x| plain(format_mem(x)));
-    let memory = vec![
-      ("Total", plain(format!("{}G", soc.memory_gb)).filter(|_| soc.memory_gb > 0)),
-      ("Wired", size(m.memory.ram_wired)),
-      ("Compressed", size(m.memory.ram_compressed)),
-      ("GPU", size(m.gpu_mem_alloc)),
-    ];
-
-    // charge and health are levels: green full, red empty
-    let level = |x: f64, more: &str| bar(x, 1.0 - x, format!("{:.0}%{more}", x * 100.0));
-    let charging = if m.battery_charging == Some(true) { " charging" } else { "" };
-    let (now, new) = (m.battery_capacity_mah, m.battery_design_capacity_mah);
-    let health = now.zip(new).filter(|&(_, new)| new > 0).map(|(a, b)| f64::from(a) / f64::from(b));
-    let battery = vec![
-      ("Charge", m.battery_percent.map(|x| level(f64::from(x) / 100.0, charging))),
-      ("Health", health.map(|x| level(x, ""))),
-      ("Capacity", now.and_then(|x| plain(of(x, new) + " mAh"))),
-      ("Cycles", m.battery_cycles.and_then(|x| plain(of(x, m.battery_design_cycles)))),
-    ];
+    chip.push(("Memory", plain(format!("{} GB", soc.memory_gb)).filter(|_| soc.memory_gb > 0)));
 
     let adapter = match (m.dc_in_power, m.adapter_watts) {
       (Some(w), Some(rating)) => plain(format!("{w:.1}W of {rating}W")),
@@ -209,20 +198,24 @@ impl App {
       _ => None,
     };
 
-    let power = vec![
+    // charge and health are levels: green full, red empty
+    let level = |x: f64| bar(x, 1.0 - x, format!("{:>3.0}%", x * 100.0));
+    let charging = if m.battery_charging == Some(true) { " charging" } else { "" };
+    let (now, new) = (m.battery_capacity_mah, m.battery_design_capacity_mah);
+    let health = now.zip(new).filter(|&(_, new)| new > 0).map(|(a, b)| f64::from(a) / f64::from(b));
+    let battery = vec![
+      ("Charge", m.battery_percent.map(|x| level(f64::from(x) / 100.0))),
       ("Adapter", adapter),
-      ("RAM", plain(format!("{:.2}W", m.ram_power)).filter(|_| m.ram_power > 0.0)),
-      ("Display", m.display_power.and_then(|x| plain(format!("{x:.2}W")))),
+      ("Health", health.map(level)),
+      ("Capacity", now.and_then(|x| plain(of(x, new) + " mAh"))),
+      ("Cycles", m.battery_cycles.and_then(|x| plain(of(x, m.battery_design_cycles)))),
     ];
 
-    [
-      [section("Chip", chip), section("Memory", memory)],
-      [section("Battery", battery), section("Power", power)],
-    ]
+    [section("Chip", "", chip), section("Battery", charging, battery)]
   }
 
-  /// The chip (when `logo`) with the name of the Mac beside it on top, and under them the columns
-  /// side by side in `width` cells or one under the other; a blank line between sections when
+  /// The chip (when `logo`) with the name of the Mac beside it on top, and under them Chip and
+  /// Battery side by side in `width` cells or one under the other, a blank line between them when
   /// `blank`.
   fn arrange(&self, width: u16, logo: bool, blank: bool) -> Block {
     let mut block = Block::default();
@@ -233,20 +226,10 @@ impl App {
     block.put((0, 0), logo);
 
     let top = block.size.1 + 1;
-    let [[mut chip, memory], [mut battery, power]] = self.sections();
-    let (lw, rw) =
-      (widest(&[&chip[..], &memory].concat()), widest(&[&battery[..], &power].concat()));
-    let room = usize::from(width).saturating_sub(lw + rw);
-    // side by side, Memory and Power start on the same line
-    if room >= GAP[1] && !chip.is_empty() && !battery.is_empty() {
-      let first = chip.len().max(battery.len());
-      chip.resize(first, Line::default());
-      battery.resize(first, Line::default());
-    }
-
-    let (left, right) = (column([chip, memory], blank), column([battery, power], blank));
+    let [left, right] = self.sections();
+    let room = usize::from(width).saturating_sub(widest(&left) + widest(&right));
     let at = match room >= GAP[1] {
-      true => (cells(lw + room.min(GAP[0])), top),
+      true => (cells(widest(&left) + room.min(GAP[0])), top),
       false => (0, top + cells(left.len()) + u16::from(blank)),
     };
 
@@ -255,9 +238,9 @@ impl App {
     block
   }
 
-  /// Page 2 in `area`: the box of the metrics with its titles and the help key, and in it,
-  /// centered, the first layout that fits a cell off the border: the chip and blank lines between
-  /// sections, then without the blank lines, then without the chip.
+  /// The Mac page in `area`: the box of the metrics with its titles and the help key, and in it,
+  /// centered, the first layout that fits a cell off the border: with the chip and a blank line
+  /// between the sections, then without the blank line, then without the chip.
   pub(super) fn render_system(&self, f: &mut Frame, area: Rect) {
     if area.is_empty() {
       return; // a window resized to zero rows or columns

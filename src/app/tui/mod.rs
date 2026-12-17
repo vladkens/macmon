@@ -368,9 +368,9 @@ pub struct App {
   /// The kill popup (`k`) for the selected process.
   kill: Kill,
 
-  /// Whether page 2 (`2`) is on screen in place of the metrics and the process list.
+  /// Whether the Mac page (`m`) is on screen in place of the metrics and the process list.
   system: bool,
-  /// The latest sample, for page 2 and the disk and network rates.
+  /// The latest sample, for the Mac page and the disk and network rates.
   latest: Metrics,
   /// macOS version and build, such as `27.2.1 (26B131)`.
   os: String,
@@ -511,12 +511,11 @@ impl App {
     }
 
     match key.code {
+      KeyCode::Char('q') | KeyCode::Esc if self.system => self.system = false,
       KeyCode::Char('q') => return ControlFlow::Break(()),
       KeyCode::Char('?') => self.help = true,
-      KeyCode::Char('1') => self.system = false,
-      KeyCode::Char('2') => self.system = true,
-      KeyCode::Tab | KeyCode::BackTab => self.system = !self.system,
-      // the settings of page 1
+      KeyCode::Char('m') | KeyCode::Tab | KeyCode::BackTab => self.system = !self.system,
+      // the settings of the metrics
       KeyCode::Char('r' | 'p' | 'v' | '+' | '=' | '-') if self.system => {}
       KeyCode::Char('r') => self.cfg.toggle_ratio_mode(),
       KeyCode::Char('+') => self.cfg.inc_interval(),
@@ -1079,8 +1078,8 @@ mod tests {
       let cells: String = (gauge.left()..gauge.right()).map(|x| buf[(x, y)].symbol()).collect();
       assert_eq!(cells, line, "row {y}");
     }
-    // the key hints show the settings
-    let hints = " view | raw | -/+ 1250ms ─╯";
+    // the key hints show the interval
+    let hints = " mac | -/+ 1250ms ─╯";
     assert!(row(&buf, 49).ends_with(hints), "{}", row(&buf, 49));
 
     assert!(app.handle_key(key('v')).is_continue());
@@ -1113,7 +1112,7 @@ mod tests {
     assert!(!app.procs_visible());
     assert!(app.handle_key(key('p')).is_continue());
     assert!(app.cfg.show_procs);
-    assert!(row(&buf, 11).contains(" ? | view "), "{}", row(&buf, 11));
+    assert!(row(&buf, 11).contains(" ? | mac "), "{}", row(&buf, 11));
   }
 
   #[test]
@@ -1186,8 +1185,8 @@ mod tests {
   }
 
   #[test]
-  fn two_shows_the_facts_in_place_of_the_metrics_and_the_list() {
-    let file = TempConfig::new("two_shows_the_facts_in_place_of_the_metrics_and_the_list");
+  fn m_shows_the_mac_in_place_of_the_metrics_and_the_list() {
+    let file = TempConfig::new("m_shows_the_mac_in_place_of_the_metrics_and_the_list");
     let mut app = with_procs(saving_app(&file), varied_procs());
     app.soc.mac_name = "MacBook Air (13-inch, M5)".into();
     app.os = "27.2.1 (26B131)".into();
@@ -1206,22 +1205,27 @@ mod tests {
       ..test_metrics()
     });
 
-    assert!(app.handle_key(key('2')).is_continue());
+    assert!(app.handle_key(key('m')).is_continue());
     let buf = render_buffer(&mut app, 120, 40);
     let text = screen_text(&buf);
-    assert!(row(&buf, 0).starts_with("╭─ Apple M3 Pro ─ 1 | 2 ─"), "{}", row(&buf, 0));
+    assert!(row(&buf, 0).starts_with("╭─ Apple M3 Pro (6E+6P+18GPU 36GB) ─"), "{}", row(&buf, 0));
     assert!(row(&buf, 39).ends_with("─── ? ─╯"), "{}", row(&buf, 39));
+
+    // the values right-aligned in each block
     for fact in [
       "─┤  M3 Pro  ├─",
       "MacBook Air (13-inch, M5) ",
-      "macOS      27.2.1 (26B131)",
-      "Uptime     3d 4h 12m",
-      "Disk       ━━━━━─ 126G free of 926G",
-      "Charge     ━━━━━─ 87% charging",
-      "Health     ━━━━━━ 93%",
-      "Cycles     142 of 1000",
+      "macOS               27.2.1 (26B131)",
+      "Uptime                    3d 4h 12m",
+      "Disk       ━━━━━━ 126G free of 926G",
+      "GPU cores     18",
+      "Memory     36 GB",
+      "Battery charging",
+      "Charge          ━━━━━━  87%",
+      "Adapter        34.6W of 58W",
+      "Health          ━━━━━━  93%",
       "Capacity   4310 of 4629 mAh",
-      "Adapter    34.6W of 58W",
+      "Cycles          142 of 1000",
     ] {
       assert!(text.contains(fact), "{fact}");
     }
@@ -1230,31 +1234,33 @@ mod tests {
     assert!(!app.procs_visible() && !text.contains("WindowServer") && !text.contains("E-CPU"));
     assert!(!text.contains("Display") && !text.contains("Wired"));
 
-    // the keys of page 1 do nothing; `1` and Tab switch back
+    // the keys of the metrics do nothing
     for c in ['p', 'v', 'r', '+', '-'] {
       assert!(app.handle_key(key(c)).is_continue());
     }
 
-    assert_eq!(app.cfg.interval(), 1000);
-
     assert!(!file.path().exists(), "nothing saved");
     assert!(app.handle_key(key('?')).is_continue());
-    assert!(render_to_string(&mut app, 120, 40).contains("1 2     pages"));
-    assert!(press(&mut app, KeyCode::Esc).is_continue() && app.handle_key(key('1')).is_continue());
+    assert!(render_to_string(&mut app, 120, 40).contains("q       back to the metrics"));
+
+    // `q` closes the help, then goes back, as Esc, `m` and Tab do
+    assert!(app.handle_key(key('q')).is_continue() && app.handle_key(key('q')).is_continue());
     assert!(render_to_string(&mut app, 120, 40).contains("E-CPU") && app.procs_visible());
-    assert!(press(&mut app, KeyCode::Tab).is_continue() && app.system);
-    assert!(press(&mut app, KeyCode::Tab).is_continue() && !app.system);
+    for code in [KeyCode::Esc, KeyCode::Char('m'), KeyCode::Tab] {
+      assert!(app.handle_key(key('m')).is_continue() && app.system);
+      assert!(press(&mut app, code).is_continue() && !app.system, "{code:?}");
+    }
   }
 
   #[test]
-  fn the_facts_draw_in_any_window() {
+  fn the_mac_draws_in_any_window() {
     let mut app = test_app_with(|m| (m.uptime, m.battery_percent) = (Some(60), Some(50)));
-    assert!(app.handle_key(key('2')).is_continue());
+    assert!(app.handle_key(key('m')).is_continue());
     for (width, height) in (0..90).step_by(7).flat_map(|w| (0..30).map(move |h| (w, h))) {
       render_buffer(&mut app, width, height); // must not panic
     }
 
-    // side by side, or one column under the other when they don't fit
+    // side by side, or one under the other when they don't fit
     let mut at = |width| {
       let buf = render_buffer(&mut app, width, 30);
       let rows: Vec<String> = (0..30).map(|y| row(&buf, y)).collect();
@@ -1279,6 +1285,11 @@ mod tests {
       border.starts_with("╰─ disk   6M/s read   1M/s write ─ net 825K/s in  10K/s out ──"),
       "{border}"
     );
+
+    // a part that doesn't fit is left out whole
+    let text = |room| app.io_text(room).iter().map(|x| x.content.to_string()).collect::<String>();
+    assert_eq!(text(40), "disk   6M/s read   1M/s write");
+    assert_eq!(text(20), "");
 
     // a part without its readings is left out
     let mut app = test_app_with(|m| m.net_in = Some(1));
@@ -1666,7 +1677,7 @@ mod tests {
     app.update_metrics(Metrics { cpu_tiers, ..test_metrics() });
 
     let buf = render_buffer(&mut app, 200, 50);
-    assert!(row(&buf, 0).starts_with("╭─ Apple M6 ─ 1 | 2 ─"), "{}", row(&buf, 0));
+    assert!(row(&buf, 0).starts_with("╭─ Apple M6 (6E+4P+2S+12GPU 32GB) ─"), "{}", row(&buf, 0));
     let screen = screen_text(&buf);
     for title in ["E-CPU 71% @ 2940 MHz", "P-CPU 25% @ 2394 MHz", "S-CPU 50% @ 4776 MHz"] {
       assert!(screen.contains(&format!("╭─ {title} ─")), "missing {title}");
@@ -1691,7 +1702,7 @@ mod tests {
     let app = &mut with_procs(app, varied_procs());
 
     let buf = render_buffer(app, 200, 50);
-    assert!(row(&buf, 0).starts_with("╭─ Apple M2 (Virtual) ─ 1 | 2 ─"), "{}", row(&buf, 0));
+    assert!(row(&buf, 0).starts_with("╭─ Apple M2 (Virtual) (4CPU 8GB) ─"), "{}", row(&buf, 0));
     let screen = screen_text(&buf);
     for title in ["CPU 63% ─", "GPU 0% ─"] {
       assert!(screen.contains(&format!("╭─ {title}")), "missing {title}");
@@ -1734,10 +1745,10 @@ mod tests {
       assert!(screen.contains(&format!("╭─ {title} ─")), "missing {title}");
     }
 
-    // the chip left on the metrics box, the version right
+    // the chip with its core counts left on the metrics box, the version right
     let version = format!("─ macmon v{} ─╮", env!("CARGO_PKG_VERSION"));
     let top = row(&buf, 0);
-    assert!(top.starts_with("╭─ Apple M3 Pro ─ 1 | 2 ─") && top.ends_with(&version));
+    assert!(top.starts_with("╭─ Apple M3 Pro (6E+6P+18GPU 36GB) ─") && top.ends_with(&version));
 
     // whole-degree temperatures right on the CPU / GPU power boxes, none for ANE
     assert!(box_top(&app, &buf, Metric::CpuPower).ends_with("─ 45°C ─╮"));

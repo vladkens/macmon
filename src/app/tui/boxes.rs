@@ -14,7 +14,7 @@ use ratatui::widgets::{Block, BorderType, Scrollbar, ScrollbarOrientation, Scrol
 use super::App;
 use super::layout::{LayoutPlan, Metric};
 use super::proc_view::{ELLIPSIS, head};
-use super::store::{FreqStore, PowerStore, ratio};
+use super::store::{ClusterStore, FreqStore, PowerStore, ratio};
 use super::theme::{self, dim, faint, gradient, heading, text};
 use super::widgets::{Gauge, Graph};
 use crate::config::ViewType;
@@ -340,8 +340,9 @@ impl App {
     Span::styled(format!("{:.decimals$}%", load * 100.0), gradient(load))
   }
 
-  /// Key hints for the bottom border of the lowest box: `? | procs | view | freq | -/+ 1000ms` (no
-  /// `procs` while the list doesn't fit), or `enter keep | esc clear` while a filter is typed.
+  /// Key hints for the bottom border of the lowest box: `? | procs | mac | -/+ 1000ms` (no `procs`
+  /// while the list doesn't fit), `?` on the Mac page, or `enter keep | esc clear` while a filter
+  /// is typed.
   pub(super) fn footer_hints(&self) -> Vec<Vec<Span<'static>>> {
     if self.proc_view.typing() {
       return vec![hint("enter", "keep"), hint("esc", "clear")];
@@ -356,8 +357,7 @@ impl App {
       hints.push(hint("p", "procs"));
     }
 
-    let interval = hint("-/+", format!("{}ms", self.cfg.interval()));
-    hints.extend([hint("v", "view"), hint("r", self.cfg.ratio_mode.label()), interval]);
+    hints.extend([hint("m", "mac"), hint("-/+", format!("{}ms", self.cfg.interval()))]);
     hints
   }
 
@@ -387,22 +387,45 @@ impl App {
     }
 
     let hints = if plan.proc.is_none() { self.footer_hints() } else { vec![] };
-    render_bottom_border(f, area, hints, |_| self.io_text());
+    render_bottom_border(f, area, hints, |room| self.io_text(room));
   }
 
-  /// The chip (`Apple M3 Pro`, its cores and memory are on page 2) and the pages (`1 | 2`, the
-  /// one on screen bold, the other a key) left, `macmon vX` right; the version gives way first.
+  /// Chip as in the original UI (`Apple M3 Pro (6E+6P+18GPU 36GB)`) left, `macmon vX` right; the
+  /// version gives way to the chip. The Mac page has the same titles.
   pub(super) fn metrics_titles(&self) -> Titles<'static> {
     let version = format!("{} v{}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
-    let page = |name, on| vec![if on { heading(name) } else { theme::key(name) }];
-    let pages = join([page("1", !self.system), page("2", self.system)]);
-    Titles::new(self.chip_title()).left(pages).right(text(version))
+    Titles::new(self.chip_title()).right(text(version))
   }
 
-  /// The chip name, or `macmon` when the library couldn't read it.
+  /// `Apple M3 Pro (6E+6P+18GPU 36GB)`, the details in parentheses dim. Core counts come from the
+  /// CPU clusters, so a third tier shows up as `6E+4P+2S`.
   fn chip_title(&self) -> Line<'static> {
-    let name = &self.soc.chip_name;
-    Line::from(text(if name.is_empty() { env!("CARGO_PKG_NAME").into() } else { name.clone() }))
+    let soc = &self.soc;
+    // a tier of unknown core type `_` (a VM's single tier) reads `4CPU`, like `18GPU`
+    let unit = |c: &ClusterStore| match c.label.as_str() {
+      "_" => format!("{}CPU", c.count),
+      label => format!("{}{label}", c.count),
+    };
+    let mut units: Vec<String> = self.clusters.items.iter().map(unit).collect();
+    if soc.gpu_cores > 0 {
+      units.push(format!("{}GPU", soc.gpu_cores));
+    }
+
+    let mut details = units.join("+");
+    if soc.memory_gb > 0 {
+      if !details.is_empty() {
+        details.push(' ');
+      }
+      details.push_str(&format!("{}GB", soc.memory_gb));
+    }
+
+    // a chip name the library couldn't read still leaves a title
+    let name = if soc.chip_name.is_empty() { env!("CARGO_PKG_NAME") } else { &soc.chip_name };
+    let mut spans = vec![text(name.to_string())];
+    if !details.is_empty() {
+      spans.push(dim(format!(" ({details})")));
+    }
+    Line::from(spans)
   }
 
   /// Titles and history of `metric`; its cluster comes from the same list the layout counts.
