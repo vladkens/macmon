@@ -17,7 +17,7 @@ use super::proc_view::{ELLIPSIS, head};
 use super::store::{ClusterStore, FreqStore, PowerStore, ratio};
 use super::theme::{self, dim, faint, gradient, heading, text};
 use super::widgets::{Gauge, Graph};
-use crate::config::{RatioMode, TUI_MAX_MS, ViewType};
+use crate::config::ViewType;
 
 /// Bytes in a GiB, the unit of the RAM box title.
 const GIB: f64 = (1u64 << 30) as f64;
@@ -209,7 +209,7 @@ pub(super) fn draw_scrollbar(f: &mut Frame, area: Rect, rows: Rect, len: usize, 
 // MARK: Bottom border
 
 /// A key hint: the key in `theme::key`, what it does `theme::faint` around it. A letter key in the
-/// label stays in it (the first match: `quit`), any other key comes before it (`/ filter`, `Enter
+/// label stays in it (the first match: `freq`), any other key comes before it (`/ filter`, `enter
 /// keep`); with an empty label only the key shows (`?`).
 pub(super) fn hint(key: &'static str, label: impl Into<String>) -> Vec<Span<'static>> {
   let label = label.into();
@@ -283,7 +283,7 @@ fn cut_spans(spans: Vec<Span<'static>>, max: usize) -> Vec<Span<'static>> {
 
 /// Draws `hints` (right-aligned) and a text (left) over the bottom border of box `area`. Like
 /// titles, they keep a border cell next to the corners and between each other. The hints come
-/// first and drop from the end when the border is too short, so `quit` stays as long as it fits.
+/// first and drop from the end when the border is too short, so `?` stays as long as it fits.
 /// The text gets the cells left: `text` makes it for that many cells (without its blank cells), and
 /// it is cut with `…` when longer, or left out with fewer than `BORDER_TEXT_MIN`.
 pub(super) fn render_bottom_border(
@@ -340,25 +340,24 @@ impl App {
     Span::styled(format!("{:.decimals$}%", load * 100.0), gradient(load))
   }
 
-  /// Key hints for the bottom border of the lowest box (see `hint`): the global keys, help first as
-  /// a lone `?` (hints drop from the end), with the ratio mode and the interval (`? | quit | procs
-  /// | view | freq | -/+  1000ms`; no `procs` while the window is too small for the process list),
-  /// or the filter keys while a filter is typed (`Enter keep | Esc clear`). The mode
-  /// and the interval are padded to their widest value, so a toggle doesn't move the hints left of
-  /// them.
+  /// Key hints for the bottom border of the lowest box: `? | procs | view | freq | -/+ 1000ms` (no
+  /// `procs` while the list doesn't fit), or `enter keep | esc clear` while a filter is typed.
   pub(super) fn footer_hints(&self) -> Vec<Vec<Span<'static>>> {
     if self.proc_view.typing() {
-      return vec![hint("Enter", "keep"), hint("Esc", "clear")];
+      return vec![hint("enter", "keep"), hint("esc", "clear")];
     }
 
-    let mut hints = vec![hint("?", ""), hint("q", "quit")];
+    let mut hints = vec![hint("?", "")];
     if self.procs_fit {
       hints.push(hint("p", "procs"));
     }
-    let modes = [RatioMode::Scaled, RatioMode::Active].map(|mode| mode.label().len());
-    let mode = format!("{:1$}", self.cfg.ratio_mode.label(), modes.into_iter().max().unwrap_or(0));
-    let interval = format!("{:>1$}ms", self.cfg.interval(), TUI_MAX_MS.to_string().len());
-    hints.extend([hint("v", "view"), hint("r", mode), hint("-/+", interval)]);
+
+    let interval = format!("{}ms", self.cfg.interval());
+    hints.extend([
+      hint("v", "view"),
+      hint("r", self.cfg.ratio_mode.label()),
+      hint("-/+", interval),
+    ]);
     hints
   }
 

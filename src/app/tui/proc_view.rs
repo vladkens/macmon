@@ -984,8 +984,9 @@ impl ProcView {
   /// Enter show or hide its column, Esc, `o` and `q` close the picker; others do nothing.
   fn pick(&mut self, code: KeyCode, at: usize) {
     match code {
-      KeyCode::Up => self.picker = Some(at.saturating_sub(1)),
-      KeyCode::Down => self.picker = Some((at + 1).min(OPTIONAL.len() - 1)),
+      // past the first row is the last, past the last the first
+      KeyCode::Up => self.picker = Some(at.checked_sub(1).unwrap_or(OPTIONAL.len() - 1)),
+      KeyCode::Down => self.picker = Some((at + 1) % OPTIONAL.len()),
       KeyCode::Char(' ') | KeyCode::Enter => self.toggle_column(OPTIONAL[at]),
       KeyCode::Esc | KeyCode::Char('o' | 'q') => self.picker = None,
       _ => {}
@@ -1114,10 +1115,10 @@ impl ProcView {
     match self.typing {
       true => titles,
       false if self.selected().is_some_and(|p| self.exited(p)) => {
-        titles.left(hint("s", "sort")).right(join([hint("e", "finder"), hint("c", "copy")]))
+        titles.right(join([hint("e", "finder"), hint("c", "copy")]))
       }
-      false if self.selected().is_some() => titles.left(hint("s", "sort")).right(actions()),
-      false => titles.left(hint("s", "sort")),
+      false if self.selected().is_some() => titles.right(actions()),
+      false => titles,
     }
   }
 
@@ -1132,8 +1133,9 @@ impl ProcView {
     let rect = area.centered(Constraint::Length(PICKER_WIDTH), Constraint::Length(rows + 4));
 
     f.render_widget(Clear, rect);
-    let inner = draw_box(f, rect, Titles::new(heading("columns")).right(hint("Esc", "close")));
-    render_bottom_border(f, rect, vec![hint("Space", "show / hide")], |_| vec![]);
+    let inner = draw_box(f, rect, Titles::new(heading("columns")));
+    let hints = vec![hint("space", "show / hide"), hint("esc", "close")];
+    render_bottom_border(f, rect, hints, |_| vec![]);
     // a blank row above and below when there is room
     let gap = u16::from(inner.height >= rows + 2);
     let list = Rect { y: inner.y + gap, height: rows, ..inner }.intersection(inner);
@@ -1153,19 +1155,9 @@ impl ProcView {
     self.targets.picker = list;
   }
 
-  /// Left side of the bottom border of the process box: a faint `copied` after `c`, else a dim
-  /// note that POWER is known for own processes only, while the POWER column shows processes
-  /// without it next to some with it.
-  fn border_text(&self, power_shown: bool) -> Vec<Span<'static>> {
-    let procs = self.procs().unwrap_or_default();
-    let power = |known: bool| procs.iter().any(|p| p.power_w().is_some() == known);
-    if self.copied {
-      vec![faint("copied")]
-    } else if power_shown && power(true) && power(false) {
-      vec![dim("POWER: own processes only")]
-    } else {
-      vec![]
-    }
+  /// Left side of the bottom border of the process box: a faint `copied` after `c`.
+  fn border_text(&self) -> Vec<Span<'static>> {
+    if self.copied { vec![faint("copied")] } else { vec![] }
   }
 }
 
@@ -1178,7 +1170,6 @@ impl App {
   pub(super) fn render_proc_box(&mut self, f: &mut Frame, area: Rect) {
     let inner = draw_box(f, area, self.proc_view.titles(area.width));
     let (headers, body) = self.render_proc_table(f, inner);
-    let power_shown = headers.iter().any(|&(column, _)| column == ProcSort::Power);
     self.proc_view.targets = Targets { area, headers, body, picker: Rect::default() };
 
     let view = &self.proc_view;
@@ -1188,7 +1179,7 @@ impl App {
       hints.insert(0, vec![theme::paused()]);
     }
 
-    render_bottom_border(f, area, hints, |_| view.border_text(power_shown));
+    render_bottom_border(f, area, hints, |_| view.border_text());
   }
 
   /// Header row and process rows in `inner`, or "collecting…" until the first sample. Returns the
@@ -1696,7 +1687,7 @@ mod tests {
     assert_eq!(view.columns, [User, Time, Cpu, Mem, Gpu, Power], "no APP by default");
 
     // it opens on APP and takes every key: no sort, no filter, no selection
-    for code in [KeyCode::Char('o'), KeyCode::Char('s'), KeyCode::Char('/'), KeyCode::Up] {
+    for code in [KeyCode::Char('o'), KeyCode::Char('s'), KeyCode::Char('/')] {
       assert!(press(&mut view, code));
     }
 
@@ -1704,18 +1695,19 @@ mod tests {
     assert!(press(&mut view, KeyCode::Char(' ')));
     assert_eq!(view.columns, [App, User, Time, Cpu, Mem, Gpu, Power]);
 
-    // Enter as Space; the cursor stops at the last row
+    // Enter as Space
     for code in [KeyCode::Down, KeyCode::Enter] {
       assert!(press(&mut view, code));
     }
 
     assert_eq!(view.columns, [App, Time, Cpu, Mem, Gpu, Power]);
-    for _ in 0..9 {
-      assert!(press(&mut view, KeyCode::Down));
+    // past the first row is the last, past the last the first
+    for code in [KeyCode::Up, KeyCode::Up, KeyCode::Char(' ')] {
+      assert!(press(&mut view, code));
     }
 
-    assert!(press(&mut view, KeyCode::Char(' ')));
     assert_eq!(view.columns, [App, Time, Cpu, Mem, Gpu]);
+    assert!(press(&mut view, KeyCode::Down) && view.picker == Some(0));
 
     // Esc, `o` and `q` close it: `s` sorts again, by MEM
     for close in [KeyCode::Esc, KeyCode::Char('o'), KeyCode::Char('q')] {
@@ -2374,7 +2366,7 @@ mod tests {
       (row, at)
     };
 
-    assert!(title(&view).0.starts_with("╭─ proc 324 ─ / filter ─ sort ─"));
+    assert!(title(&view).0.starts_with("╭─ proc 324 ─ / filter ───"));
     assert!(press(&mut view, KeyCode::Char('/')));
     let (row, open) = title(&view);
     assert!(row.starts_with("╭─ proc 324/324 ─ / █ ─"), "{row}");

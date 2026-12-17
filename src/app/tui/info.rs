@@ -306,16 +306,14 @@ impl Info {
       }
       false => hint("/", "filter"),
     };
-    let hints = join([hint("Enter", "keep"), hint("Esc", "clear")]);
+
+    let hints = join([hint("enter", "keep"), hint("esc", "clear")]);
     if self.typing { Titles::new(filter).right(hints) } else { Titles::new(filter) }
   }
 
-  /// Draws the overlay over `area` (the process box, never empty): `<name> <pid>` and `copy |
-  /// finder` (with a row, not while typing) on the top border, the counts line when there is
-  /// room, the divider with
-  /// the filter when there is room for a row below it, then the rows (paths cut by components),
-  /// with a scrollbar when they don't fit, or why there are none, and `? | q back` on the bottom
-  /// border (not while typing).
+  /// Draws the overlay over the process box `area`: `<name> <pid>` and `copy | finder` on top, the
+  /// counts line and the filter divider when there is room, the rows (paths cut by components) or
+  /// why there are none, and `?` on the bottom border (no hints while typing).
   pub(super) fn render(&mut self, f: &mut Frame, area: Rect, paused: bool) {
     f.render_widget(Clear, area);
     let name = vec![heading(self.proc.name.clone()), text(format!(" {}", self.proc.pid))];
@@ -360,7 +358,7 @@ impl Info {
 
     // Filter keys stay on the divider while typing; paused remains visible on the bottom.
     if area.height >= 2 {
-      let mut hints = if self.typing { vec![] } else { vec![hint("?", ""), hint("q", "back")] };
+      let mut hints = if self.typing { vec![] } else { vec![hint("?", "")] };
       if paused {
         hints.insert(0, vec![theme::paused()]);
       }
@@ -579,9 +577,11 @@ mod tests {
       texts(&info)
     };
     assert_eq!(filter("TCP, /var"), [ROWS[3], ROWS[4], ROWS[6]]);
+
     // pipes and kqueues match but aren't listed
     assert_eq!(filter("!/, !tcp"), [ROWS[5]]);
     assert_eq!(filter("cwd"), [ROWS[1]]);
+
     // `exe` is in `indexeddb` too; devices aren't listed
     assert_eq!(filter("exe, dev"), [ROWS[0], ROWS[2]]);
     assert_eq!(filter("~/library"), [LOG]);
@@ -595,8 +595,9 @@ mod tests {
     let shown = rows(&render(&mut info, 80, 8));
     assert_eq!(shown[0], format!("╭─ WindowServer 631 {}╮", "─".repeat(59)));
     let divider =
-      "├─ / tcp, unix█ ────────────────────────────────────── Enter keep | Esc clear ─┤";
+      "├─ / tcp, unix█ ────────────────────────────────────── enter keep | esc clear ─┤";
     assert_eq!(shown[1], divider);
+
     // nothing on the bottom border while typing
     assert_eq!(shown[7], format!("╰{}╯", "─".repeat(78)));
     assert!(press(&mut info, &fake, KeyCode::Down));
@@ -635,11 +636,13 @@ mod tests {
   #[test]
   fn c_copies_the_full_text_of_the_selected_row() {
     let (mut info, fake) = info(Ok(files()));
+
     // the exe, then a socket: their own text, not the `~` form or the cut one
     assert!(press(&mut info, &fake, KeyCode::Char('c')));
     (0..3).for_each(|_| assert!(press(&mut info, &fake, KeyCode::Down)));
     assert!(press(&mut info, &fake, KeyCode::Char('c')));
     assert_eq!(fake.0.borrow().copied, [EXE, ROWS[3]]);
+
     // `copied` faint on the bottom border until the next key or the wheel
     let buf = render(&mut info, 80, 8);
     assert!(rows(&buf)[7].starts_with("╰─ copied ─") && buf[(3, 7)].modifier == Modifier::DIM);
@@ -650,13 +653,15 @@ mod tests {
       modifiers: KeyModifiers::NONE,
     };
     info.handle_mouse(wheel);
-    assert_eq!(rows(&render(&mut info, 80, 8))[7], format!("╰{} ? | q back ─╯", "─".repeat(65)));
+    assert_eq!(rows(&render(&mut info, 80, 8))[7], format!("╰{} ? ─╯", "─".repeat(74)));
+
     // a click too
     assert!(press(&mut info, &fake, KeyCode::Char('c')));
     info.handle_mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), ..wheel });
     assert!(!rows(&render(&mut info, 80, 8))[7].contains("copied"));
     assert!(press(&mut info, &fake, KeyCode::Char('c')) && press(&mut info, &fake, KeyCode::Up));
     assert!(!rows(&render(&mut info, 80, 8))[7].contains("copied"));
+
     // typed, it is text
     assert!(press(&mut info, &fake, KeyCode::Char('/')));
     type_str(&mut info, &fake, "c");
@@ -733,6 +738,7 @@ mod tests {
   #[test]
   fn processes_that_cant_be_read_show_why() {
     let (left, reused) = (Some((631, 0)), Some((2000, 0)));
+
     // the files, the start time sampled, the text
     let cases = [
       (Err(libc::EPERM), left, " Not permitted"),
@@ -746,12 +752,14 @@ mod tests {
       let mut info = Info::new(&ProcInfo { started, ..proc() }, &fake);
       let buf = render(&mut info, 40, 12);
       let shown = rows(&buf);
+
       // no `copy | finder`, no counts line, the divider, then the text
       assert_eq!(shown[0], format!("╭─ WindowServer 631 {}╮", "─".repeat(19)));
       assert_eq!(shown[1], format!("├─ / filter {}┤", "─".repeat(27)));
       assert_eq!(shown[2], format!("│{text:38}│"));
       assert_eq!((buf[(2, 2)].fg, buf[(2, 2)].modifier), (theme::TEXT, Modifier::DIM), "{text}");
-      assert_eq!(shown[11], format!("╰{} ? | q back ─╯", "─".repeat(25)));
+      assert_eq!(shown[11], format!("╰{} ? ─╯", "─".repeat(34)));
+
       // nothing to select or reveal
       for code in [KeyCode::Down, KeyCode::End, KeyCode::Char('e')] {
         assert!(press(&mut info, &fake, code));
@@ -796,7 +804,7 @@ mod tests {
       "│                                                                                                  │",
       "│                                                                                                  │",
       "│                                                                                                  │",
-      "╰───────────────────────────────────────────────────────────────────────────────────── ? | q back ─╯",
+      "╰────────────────────────────────────────────────────────────────────────────────────────────── ? ─╯",
     ];
     assert_eq!(rows(&buf), overlay);
     // `×N` faint like the type and the mode, the paths plain, the exe selected
@@ -914,6 +922,7 @@ mod tests {
     for (width, height) in (1..70).flat_map(|w| (1..12).map(move |h| (w, h))) {
       render(&mut info, width, height);
     }
+
     // `finder` on the top border, `/ filter` on the divider, 5 of the 7 rows beside a scrollbar
     assert!(press(&mut info, &fake, KeyCode::Down));
     let buf = render(&mut info, 60, 8);
@@ -925,10 +934,11 @@ mod tests {
       "│ file  r-  ~/Library/…/000003.log                         ┃",
       "│ tcp       ….0.0.1:52344 → 140.82.112.4:443 (established) │",
       "│ tcp       [::1]:8080 (listen)                            ↓",
-      "╰───────────────────────────────────────────── ? | q back ─╯",
+      "╰────────────────────────────────────────────────────── ? ─╯",
     ];
     let shown = rows(&buf);
     assert_eq!(shown, overlay);
+
     // the type and mode faint, the path in the default color, the selected row plain text
     // reversed from border to border, the key of the hint cyan, its label faint
     let cell = |x: u16, y: u16| (buf[(x, y)].fg, buf[(x, y)].modifier);
@@ -940,9 +950,10 @@ mod tests {
     assert_eq!((cell(0, 1).0, cell(3, 1), cell(5, 1)), (theme::BORDER, key, faint));
     let finder = x("finder");
     assert_eq!([0, 3, 4, 5].map(|dx| cell(finder + dx, 0)), [faint, faint, key, faint]);
-    // `? | q back` on the bottom border as on the main footer
+
+    // `?` on the bottom border as on the main footer
     let at = |text| shown[7][..shown[7].find(text).unwrap()].chars().count() as u16;
-    assert_eq!([cell(at("?"), 7), cell(at("q "), 7), cell(at("back"), 7)], [key, key, faint]);
+    assert_eq!(cell(at("?"), 7), key);
   }
 
   #[test]
