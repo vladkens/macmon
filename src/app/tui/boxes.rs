@@ -14,7 +14,7 @@ use ratatui::widgets::{Block, BorderType, Scrollbar, ScrollbarOrientation, Scrol
 use super::App;
 use super::layout::{LayoutPlan, Metric};
 use super::proc_view::{ELLIPSIS, head};
-use super::store::{ClusterStore, FreqStore, PowerStore, ratio};
+use super::store::{FreqStore, PowerStore, ratio};
 use super::theme::{self, dim, faint, gradient, heading, text};
 use super::widgets::{Gauge, Graph};
 use crate::config::ViewType;
@@ -347,16 +347,16 @@ impl App {
       return vec![hint("enter", "keep"), hint("esc", "clear")];
     }
 
-    let interval = hint("-/+", format!("{}ms", self.cfg.interval()));
+    let mut hints = vec![hint("?", "")];
     if self.system {
-      return vec![hint("?", ""), interval];
+      return hints;
     }
 
-    let mut hints = vec![hint("?", "")];
     if self.procs_fit {
       hints.push(hint("p", "procs"));
     }
 
+    let interval = hint("-/+", format!("{}ms", self.cfg.interval()));
     hints.extend([hint("v", "view"), hint("r", self.cfg.ratio_mode.label()), interval]);
     hints
   }
@@ -390,7 +390,7 @@ impl App {
     render_bottom_border(f, area, hints, |_| self.io_text());
   }
 
-  /// Chip as in the original UI (`Apple M3 Pro (6E+6P+18GPU 36GB)`) and the pages (`1 | 2`, the
+  /// The chip (`Apple M3 Pro`, its cores and memory are on page 2) and the pages (`1 | 2`, the
   /// one on screen bold, the other a key) left, `macmon vX` right; the version gives way first.
   pub(super) fn metrics_titles(&self) -> Titles<'static> {
     let version = format!("{} v{}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
@@ -399,35 +399,10 @@ impl App {
     Titles::new(self.chip_title()).left(pages).right(text(version))
   }
 
-  /// `Apple M3 Pro (6E+6P+18GPU 36GB)`, the details in parentheses dim. Core counts come from the
-  /// CPU clusters, so a third tier shows up as `6E+4P+2S`.
+  /// The chip name, or `macmon` when the library couldn't read it.
   fn chip_title(&self) -> Line<'static> {
-    let soc = &self.soc;
-    // a tier of unknown core type `_` (a VM's single tier) reads `4CPU`, like `18GPU`
-    let unit = |c: &ClusterStore| match c.label.as_str() {
-      "_" => format!("{}CPU", c.count),
-      label => format!("{}{label}", c.count),
-    };
-    let mut units: Vec<String> = self.clusters.items.iter().map(unit).collect();
-    if soc.gpu_cores > 0 {
-      units.push(format!("{}GPU", soc.gpu_cores));
-    }
-
-    let mut details = units.join("+");
-    if soc.memory_gb > 0 {
-      if !details.is_empty() {
-        details.push(' ');
-      }
-      details.push_str(&format!("{}GB", soc.memory_gb));
-    }
-
-    // a chip name the library couldn't read still leaves a title
-    let name = if soc.chip_name.is_empty() { env!("CARGO_PKG_NAME") } else { &soc.chip_name };
-    let mut spans = vec![text(name.to_string())];
-    if !details.is_empty() {
-      spans.push(dim(format!(" ({details})")));
-    }
-    Line::from(spans)
+    let name = &self.soc.chip_name;
+    Line::from(text(if name.is_empty() { env!("CARGO_PKG_NAME").into() } else { name.clone() }))
   }
 
   /// Titles and history of `metric`; its cluster comes from the same list the layout counts.

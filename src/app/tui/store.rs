@@ -72,8 +72,6 @@ pub(super) struct ClusterStore {
   /// Tier label: `E` / `P` on M1–M4, `E` / `S` on M5, `P` / `S` on M5 Pro/Max, `E` / `P` / `S` on
   /// M6.
   pub(super) label: String,
-  /// Core count, for the chip summary.
-  pub(super) count: usize,
   pub(super) freq: FreqStore,
 }
 
@@ -84,14 +82,11 @@ pub(super) struct CpuClusters {
 }
 
 impl CpuClusters {
-  /// The CPU tiers of `soc` with their labels and core counts, without samples yet, so their boxes
-  /// and the chip summary are complete before the first metrics sample.
+  /// The CPU tiers of `soc` with their labels, without samples yet, so their boxes are complete
+  /// before the first metrics sample.
   pub(super) fn from_soc(soc: &SocInfo) -> Self {
-    let cluster = |tier: &CpuTierInfo| ClusterStore {
-      label: tier.label.clone(),
-      count: usize::from(tier.cores),
-      freq: FreqStore::default(),
-    };
+    let cluster =
+      |tier: &CpuTierInfo| ClusterStore { label: tier.label.clone(), freq: FreqStore::default() };
     Self { items: soc.cpu_tiers.iter().map(cluster).collect() }
   }
 

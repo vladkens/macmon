@@ -44,9 +44,10 @@ const METRICS: &[Key] = &[
   ("p", "show / hide the processes"),
   ("v", "graph / gauge"),
   ("r", "usage weighted by frequency (freq) or not (raw)"),
+  ("- +", "update interval"),
 ];
 
-const EVERY: &[Key] = &[("1 2", "pages"), ("- +", "update interval"), ("q", "quit")];
+const EVERY: &[Key] = &[("1 2", "pages"), ("q", "quit")];
 
 const FILES: &[Key] = &[
   ("/", "filter"),

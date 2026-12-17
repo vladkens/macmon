@@ -517,7 +517,7 @@ impl App {
       KeyCode::Char('2') => self.system = true,
       KeyCode::Tab | KeyCode::BackTab => self.system = !self.system,
       // the settings of page 1
-      KeyCode::Char('r' | 'p' | 'v') if self.system => {}
+      KeyCode::Char('r' | 'p' | 'v' | '+' | '=' | '-') if self.system => {}
       KeyCode::Char('r') => self.cfg.toggle_ratio_mode(),
       KeyCode::Char('+') => self.cfg.inc_interval(),
       KeyCode::Char('=') => self.cfg.inc_interval(), // fallback to press without shift
@@ -1209,21 +1209,19 @@ mod tests {
     assert!(app.handle_key(key('2')).is_continue());
     let buf = render_buffer(&mut app, 120, 40);
     let text = screen_text(&buf);
-    assert!(
-      row(&buf, 0).starts_with("╭─ Apple M3 Pro (6E+6P+18GPU 36GB) ─ 1 | 2 ─"),
-      "{}",
-      row(&buf, 0)
-    );
-    assert!(row(&buf, 39).ends_with("─ ? | -/+ 1000ms ─╯"), "{}", row(&buf, 39));
+    assert!(row(&buf, 0).starts_with("╭─ Apple M3 Pro ─ 1 | 2 ─"), "{}", row(&buf, 0));
+    assert!(row(&buf, 39).ends_with("─── ? ─╯"), "{}", row(&buf, 39));
     for fact in [
+      "─┤  M3 Pro  ├─",
       "MacBook Air (13-inch, M5) ",
-      "macOS       27.2.1 (26B131)",
-      "Uptime      3d 4h 12m",
-      "Disk        126G free of 926G",
-      "Charge      87% · charging",
-      "Cycles      142 of 1000",
-      "Capacity    4310 of 4629 mAh",
-      "Adapter     34.6W of 58W",
+      "macOS      27.2.1 (26B131)",
+      "Uptime     3d 4h 12m",
+      "Disk       ━━━━━─ 126G free of 926G",
+      "Charge     ━━━━━─ 87% charging",
+      "Health     ━━━━━━ 93%",
+      "Cycles     142 of 1000",
+      "Capacity   4310 of 4629 mAh",
+      "Adapter    34.6W of 58W",
     ] {
       assert!(text.contains(fact), "{fact}");
     }
@@ -1233,9 +1231,11 @@ mod tests {
     assert!(!text.contains("Display") && !text.contains("Wired"));
 
     // the keys of page 1 do nothing; `1` and Tab switch back
-    for c in ['p', 'v', 'r'] {
+    for c in ['p', 'v', 'r', '+', '-'] {
       assert!(app.handle_key(key(c)).is_continue());
     }
+
+    assert_eq!(app.cfg.interval(), 1000);
 
     assert!(!file.path().exists(), "nothing saved");
     assert!(app.handle_key(key('?')).is_continue());
@@ -1259,12 +1259,12 @@ mod tests {
       let buf = render_buffer(&mut app, width, 30);
       let rows: Vec<String> = (0..30).map(|y| row(&buf, y)).collect();
       let find = |text| rows.iter().position(|row| row.contains(text)).unwrap();
-      (find("System"), find("Battery"))
+      (find("Chip"), find("Battery"))
     };
-    let (system, battery) = at(80);
-    assert_eq!(system, battery);
-    let (system, battery) = at(30);
-    assert!(system < battery);
+    let (chip, battery) = at(80);
+    assert_eq!(chip, battery);
+    let (chip, battery) = at(30);
+    assert!(chip < battery);
   }
 
   #[test]
@@ -1276,7 +1276,7 @@ mod tests {
     let buf = render_buffer(&mut app, 200, 50);
     let border = row(&buf, PROC_Y - 1);
     assert!(
-      border.starts_with("╰─ disk 6M/s read 1M/s write ─ net 825K/s in 10K/s out ──"),
+      border.starts_with("╰─ disk   6M/s read   1M/s write ─ net 825K/s in  10K/s out ──"),
       "{border}"
     );
 
@@ -1666,7 +1666,7 @@ mod tests {
     app.update_metrics(Metrics { cpu_tiers, ..test_metrics() });
 
     let buf = render_buffer(&mut app, 200, 50);
-    assert!(row(&buf, 0).starts_with("╭─ Apple M6 (6E+4P+2S+12GPU 32GB) ─"), "{}", row(&buf, 0));
+    assert!(row(&buf, 0).starts_with("╭─ Apple M6 ─ 1 | 2 ─"), "{}", row(&buf, 0));
     let screen = screen_text(&buf);
     for title in ["E-CPU 71% @ 2940 MHz", "P-CPU 25% @ 2394 MHz", "S-CPU 50% @ 4776 MHz"] {
       assert!(screen.contains(&format!("╭─ {title} ─")), "missing {title}");
@@ -1691,7 +1691,7 @@ mod tests {
     let app = &mut with_procs(app, varied_procs());
 
     let buf = render_buffer(app, 200, 50);
-    assert!(row(&buf, 0).starts_with("╭─ Apple M2 (Virtual) (4CPU 8GB) ─"), "{}", row(&buf, 0));
+    assert!(row(&buf, 0).starts_with("╭─ Apple M2 (Virtual) ─ 1 | 2 ─"), "{}", row(&buf, 0));
     let screen = screen_text(&buf);
     for title in ["CPU 63% ─", "GPU 0% ─"] {
       assert!(screen.contains(&format!("╭─ {title}")), "missing {title}");
@@ -1733,10 +1733,12 @@ mod tests {
     for title in TITLES {
       assert!(screen.contains(&format!("╭─ {title} ─")), "missing {title}");
     }
-    // the chip with its core counts left on the metrics box, the version right
+
+    // the chip left on the metrics box, the version right
     let version = format!("─ macmon v{} ─╮", env!("CARGO_PKG_VERSION"));
     let top = row(&buf, 0);
-    assert!(top.starts_with("╭─ Apple M3 Pro (6E+6P+18GPU 36GB) ─") && top.ends_with(&version));
+    assert!(top.starts_with("╭─ Apple M3 Pro ─ 1 | 2 ─") && top.ends_with(&version));
+
     // whole-degree temperatures right on the CPU / GPU power boxes, none for ANE
     assert!(box_top(&app, &buf, Metric::CpuPower).ends_with("─ 45°C ─╮"));
     assert!(box_top(&app, &buf, Metric::GpuPower).ends_with("─ 40°C ─╮"));
