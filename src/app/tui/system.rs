@@ -155,7 +155,12 @@ impl App {
   /// holds still, and a part that doesn't fit or has no readings is left out whole.
   pub(super) fn io_text(&self, room: usize) -> Vec<Span<'static>> {
     let m = &self.latest;
-    let rate = |x: u64, what| [text(format!(" {:>4}/s", format_mem(x))), faint(format!(" {what}"))];
+    // 1000–1023 K or M reads 1.0 of the next unit, so a rate stays in 4 cells
+    let size = |x| match format_mem(x) {
+      x if x.len() > 4 => format!("1.0{}", if x.ends_with('K') { "M" } else { "G" }),
+      x => x,
+    };
+    let rate = |x: u64, what| [text(format!(" {:>4}/s", size(x))), faint(format!(" {what}"))];
     let part = |name, (a, a_name), (b, b_name)| {
       Some([vec![heading(name)], rate(a?, a_name).to_vec(), rate(b?, b_name).to_vec()].concat())
     };
@@ -226,6 +231,7 @@ impl App {
     let adapter = match (m.dc_in_power, m.adapter_watts) {
       (Some(w), Some(rating)) => plain(format!("{w:>4.1}W of {rating}W")),
       (Some(w), None) if w > 0.05 => plain(format!("{w:>4.1}W")),
+      (None, Some(rating)) => plain(format!("{rating}W")),
       _ => None,
     };
 

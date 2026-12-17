@@ -1232,6 +1232,11 @@ mod tests {
       assert!(text.contains(fact), "{fact}");
     }
 
+    // the rating alone where the Mac doesn't report the power coming in
+    app.latest.dc_in_power = None;
+    let screen = render_to_string(&mut app, 120, 40);
+    assert!(screen.contains("Adapter            58W") && !screen.contains("of 58W"));
+
     // no list, no box of a metric, no reading without a source
     assert!(!app.procs_visible() && !text.contains("WindowServer") && !text.contains("E-CPU"));
     assert!(!text.contains("Wired") && !text.contains("Compressed"));
@@ -1289,9 +1294,14 @@ mod tests {
     );
 
     // a part that doesn't fit is left out whole
-    let text = |room| app.io_text(room).iter().map(|x| x.content.to_string()).collect::<String>();
-    assert_eq!(text(40), "disk   6M/s read   1M/s write");
-    assert_eq!(text(20), "");
+    let text =
+      |app: &App, room| app.io_text(room).iter().map(|x| x.content.to_string()).collect::<String>();
+    assert_eq!(text(&app, 40), "disk   6M/s read   1M/s write");
+    assert_eq!(text(&app, 20), "");
+
+    // 1000–1023 K is 1.0M, so the rate stays in 4 cells
+    app.latest.disk_read = Some(1010 << 10);
+    assert_eq!(text(&app, 40), "disk 1.0M/s read   1M/s write");
 
     // a part without its readings is left out
     let mut app = test_app_with(|m| m.net_in = Some(1));
