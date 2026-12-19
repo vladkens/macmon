@@ -28,17 +28,6 @@ pub enum RatioMode {
   Active,
 }
 
-impl RatioMode {
-  /// Name on screen: `freq` (weighted by frequency) or `raw` (share of time busy); the config
-  /// keeps the released names.
-  pub fn label(self) -> &'static str {
-    match self {
-      Self::Scaled => "freq",
-      Self::Active => "raw",
-    }
-  }
-}
-
 /// Process list sort key, one per column of the process table (see `tui::proc_view`).
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone, Copy)]
 pub enum ProcSort {

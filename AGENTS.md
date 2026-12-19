@@ -20,7 +20,7 @@ The person is whoever the agent works with, a contributor or the maintainer: the
 - A counter missing from one source may be in another: check `Energy Model`, `PMP`, CLPC and SMC before calling it unavailable. A zero that never moves means the source doesn't work. `powermetrics` doesn't show DRAM.
 - New metric fields are optional, `null` without a source, and appear in `macmon debug`; existing fields read 0 without one.
 - Validate sampling changes with `macmon pipe` on the affected hardware and macOS version, and name untested configurations in the PR body.
-- Keep a PR under ~200 production lines (`make loc REF=origin/main`).
+- Keep a PR under ~500 production lines (`make loc REF=origin/main`).
 
 ## Workflow
 

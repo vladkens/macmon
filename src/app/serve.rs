@@ -112,6 +112,8 @@ fn to_prometheus(m: &Metrics, soc: &SocInfo) -> String {
   gauge_any!(out, "net_out_bytes_per_second", "Bytes per second sent by the Ethernet and Wi-Fi interfaces", ?m.net_out);
   gauge_any!(out, "disk_read_bytes_per_second", "Bytes per second read from the disks", ?m.disk_read);
   gauge_any!(out, "disk_write_bytes_per_second", "Bytes per second written to the disks", ?m.disk_write);
+  gauge_any!(out, "disk_free_bytes", "Bytes available on the startup disk, purgeable space included", ?m.disk_free);
+  gauge_any!(out, "disk_total_bytes", "Bytes in all of the startup disk", ?m.disk_total);
 
   gauge_any!(out, "uptime_seconds", "Seconds since boot", ?m.uptime);
   gauge_any!(out, "battery_percent", "Battery charge in percent", ?m.battery_percent);
@@ -120,6 +122,8 @@ fn to_prometheus(m: &Metrics, soc: &SocInfo) -> String {
   gauge_any!(out, "battery_cycles", "Battery charge cycles", ?m.battery_cycles);
   gauge_any!(out, "battery_capacity_mah", "Battery capacity at full charge in mAh", ?m.battery_capacity_mah);
   gauge_any!(out, "battery_design_capacity_mah", "Battery capacity when new in mAh", ?m.battery_design_capacity_mah);
+  gauge_any!(out, "battery_design_cycles", "Charge cycles the battery is rated for", ?m.battery_design_cycles);
+  gauge_any!(out, "adapter_watts", "Rated power of the connected power adapter in Watts", ?m.adapter_watts);
 
   gauge_any!(out, "cpu_scaled_ratio", "Combined frequency-scaled CPU ratio (0–1), weighted by core count", m.cpu_scaled_ratio);
   gauge_any!(out, "cpu_usage_ratio", "DEPRECATED: use macmon_cpu_scaled_ratio", m.cpu_scaled_ratio);
@@ -693,9 +697,12 @@ mod tests {
 
     metrics.net_in = Some(1000);
     metrics.disk_write = Some(2000);
+    metrics.disk_free = Some(3000);
     let output = to_prometheus(&metrics, &SocInfo::default());
     assert!(output.contains("macmon_net_in_bytes_per_second{chip=\"\"} 1000\n"));
     assert!(output.contains("macmon_disk_write_bytes_per_second{chip=\"\"} 2000\n"));
+    assert!(output.contains("macmon_disk_free_bytes{chip=\"\"} 3000\n"));
+    assert!(!output.contains("macmon_disk_total"));
     assert!(!output.contains("macmon_net_out") && !output.contains("macmon_disk_read"));
   }
 
@@ -722,6 +729,7 @@ mod tests {
     metrics.battery_plugged = Some(false);
     (metrics.battery_cycles, metrics.battery_capacity_mah) = (Some(678), Some(3943));
     metrics.battery_design_capacity_mah = Some(5103);
+    (metrics.battery_design_cycles, metrics.adapter_watts) = (Some(1000), Some(58));
     let output = to_prometheus(&metrics, &SocInfo::default());
     for line in [
       "macmon_uptime_seconds{chip=\"\"} 3600\n",
@@ -731,6 +739,8 @@ mod tests {
       "macmon_battery_cycles{chip=\"\"} 678\n",
       "macmon_battery_capacity_mah{chip=\"\"} 3943\n",
       "macmon_battery_design_capacity_mah{chip=\"\"} 5103\n",
+      "macmon_battery_design_cycles{chip=\"\"} 1000\n",
+      "macmon_adapter_watts{chip=\"\"} 58\n",
     ] {
       assert!(output.contains(line), "{line}");
     }

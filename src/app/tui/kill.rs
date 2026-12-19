@@ -18,10 +18,8 @@ use super::theme::{self, dim, faint, heading, text};
 use crate::fds::{self, OpenFile};
 use crate::procs::{self, ProcInfo};
 
-/// A button: its label and the signal it sends (none: it closes the popup). The buttons with a
-/// signal are pressed by the first letter of their label (in lower case), shown as a key when not
-/// selected; Cancel has no letter (Esc and `q` close, as in macOS dialogs and the help); an error
-/// has only OK.
+/// A button: its label and the signal it sends (none: it closes the popup). Enter presses the
+/// selected one, Esc and `q` the last one (Cancel, OK), as in the help; an error has only OK.
 type Button = (&'static str, Option<i32>);
 const CHOICES: [Button; 3] =
   [("Terminate", Some(libc::SIGTERM)), ("Force kill", Some(libc::SIGKILL)), ("Cancel", None)];
@@ -164,23 +162,18 @@ impl Kill {
     self.popup = None;
   }
 
-  /// A key while the popup is open: `←` `→` and Tab select, Enter presses the selected button,
-  /// `t` `f` theirs (no modifier, no error), Esc and `q` (no modifier) the last one (Cancel, OK),
-  /// as in the help; others do nothing.
+  /// A key while the popup is open: `←` `→` and Tab select, Enter presses the selected button, Esc
+  /// and `q` (no modifier) the last one (Cancel, OK), as in the help; others do nothing.
   pub(super) fn handle_key(&mut self, key: KeyEvent) {
     let Some(popup) = self.popup.as_mut() else { return };
-    let (ok, selected) = (popup.state.is_ok(), popup.selected);
-    let buttons = if ok { &CHOICES[..] } else { &OK };
-    let letter = |b: &Button, c| b.1.is_some() && b.0.to_lowercase().starts_with(c);
-    let shortcut = |c: char| CHOICES.iter().position(|b| ok && letter(b, c));
-    let (plain, close) = (key.modifiers.is_empty(), Some(buttons.len() - 1));
+    let selected = popup.selected;
+    let last = if popup.state.is_ok() { CHOICES.len() - 1 } else { OK.len() - 1 };
     match key.code {
       KeyCode::Left | KeyCode::BackTab => popup.selected = selected.saturating_sub(1),
-      KeyCode::Right | KeyCode::Tab => popup.selected = (selected + 1).min(buttons.len() - 1),
+      KeyCode::Right | KeyCode::Tab => popup.selected = (selected + 1).min(last),
       KeyCode::Enter => self.press(Some(selected)),
-      KeyCode::Esc => self.press(close),
-      KeyCode::Char('q') if plain => self.press(close),
-      KeyCode::Char(c) if plain => self.press(shortcut(c)),
+      KeyCode::Esc => self.press(Some(last)),
+      KeyCode::Char('q') if key.modifiers.is_empty() => self.press(Some(last)),
       _ => {}
     }
   }
@@ -206,42 +199,43 @@ impl Kill {
     }
   }
 
-  /// Draws the popup over `area`: `Kill <name>?`, `pid · user` and the path or the error, buttons.
+  /// Draws the popup over `area`: `Kill process?` (`Can't kill` with an error), the error, the
+  /// name, `pid · user` and the path, the buttons.
   pub(super) fn render(&mut self, f: &mut Frame, area: Rect) {
     let Some(popup) = self.popup.as_mut().filter(|_| !area.is_empty()) else { return };
     let (proc, ok) = (&popup.proc, popup.state.is_ok());
     let (buttons, width) = (if ok { &CHOICES[..] } else { &OK }, usize::from(area.width.min(60)));
-    let owner = format!("pid {} · {}", proc.pid, proc.user);
     // two blank columns on both sides of the text, the borders
-    let lines = match &popup.state {
-      Ok(_) if proc.path.is_empty() => vec![text(owner)],
-      Ok(_) => vec![text(owner), dim(cut_start(&proc.path, width.saturating_sub(6)))],
-      Err(error) => vec![text(error.as_str()), dim(owner)],
-    };
+    let room = width.saturating_sub(6);
+    let mut lines =
+      vec![text(cut_end(&proc.name, room)), dim(format!("pid {} · {}", proc.pid, proc.user))];
+    if !proc.path.is_empty() {
+      lines.push(dim(cut_start(&proc.path, room)));
+    }
+
+    if let Err(error) = &popup.state {
+      lines.insert(0, text(error.as_str()));
+    }
+
     let rows = cells(lines.len());
     let rect = area.centered(Constraint::Length(cells(width)), Constraint::Length(rows + 6));
     f.render_widget(Clear, rect);
-    // cut by hand, so `?` stays: `Kill ` and `?` and a blank cell and a border cell on both sides
-    let name = cut_end(&proc.name, width.saturating_sub(12)) + if ok { "?" } else { "" };
-    let inner = draw_box(f, rect, Titles::new(heading(format!("Kill {name}"))));
+    let title = if ok { "Kill process?" } else { "Can't kill" };
+    let inner = draw_box(f, rect, Titles::new(heading(title)));
     // a blank row above, between and below when there is room
     let gap = u16::from(inner.height >= rows + 4);
     f.render_widget(Text::from_iter(lines), inner.inner(Margin::new(2, gap)));
+
     // centred; cut, or none, when they don't fit
     let row = buttons.iter().map(|b| b.0.len() + 7).sum::<usize>() - 3;
     let y = inner.y + rows + 2 * gap;
     let mut x = inner.x + inner.width.saturating_sub(cells(row)) / 2;
     popup.rects.clear();
-    for (i, &(label, sig)) in buttons.iter().enumerate() {
-      // selected: plain text in the reversed bar; others: dim brackets around a faint label, its
-      // first letter a key when it is a shortcut (a button with a signal)
-      let line = match (i == popup.selected, sig) {
-        (true, _) => Line::from(text(format!("[ {label} ]"))).style(theme::SELECTED),
-        (false, Some(_)) => {
-          let (first, rest) = label.split_at(1);
-          Line::from(vec![dim("[ "), theme::key(first), faint(rest), dim(" ]")])
-        }
-        (false, None) => Line::from(vec![dim("[ "), faint(label), dim(" ]")]),
+    for (i, &(label, _)) in buttons.iter().enumerate() {
+      // selected: plain text in the reversed bar; others: dim brackets around a faint label
+      let line = match i == popup.selected {
+        true => Line::from(text(format!("[ {label} ]"))).style(theme::SELECTED),
+        false => Line::from(vec![dim("[ "), faint(label), dim(" ]")]),
       };
       let rect = Rect::new(x, y, cells(label.len() + 4), 1).intersection(inner);
       f.render_widget(line, rect);
@@ -422,13 +416,9 @@ pub(super) mod tests {
     // the keys, the button selected after them (`None`: closed), the signals sent
     let cases = [
       (vec![code(Enter)], None, term.clone()),
-      (vec![key('t')], None, term.clone()),
-      (vec![key('f')], None, force.clone()),
       (vec![code(Right), code(Enter)], None, force.clone()),
       (vec![code(Tab), code(Tab), code(BackTab), code(Enter)], None, force),
-      (vec![code(Right), code(Left), code(Enter)], None, term.clone()),
-      // a shortcut presses its button whatever is selected
-      (vec![code(Right), code(Right), key('t')], None, term),
+      (vec![code(Right), code(Left), code(Enter)], None, term),
       // no wrap around, Cancel, Esc and `q` only close
       (vec![code(Right); 4], Some(2), vec![]),
       (vec![code(Left), code(BackTab)], Some(0), vec![]),
@@ -436,13 +426,12 @@ pub(super) mod tests {
       (vec![code(Right), code(Esc)], None, vec![]),
       (vec![key('q')], None, vec![]),
       (vec![code(Right), key('q')], None, vec![]),
-      // other keys (Cancel has no letter) and the shortcuts with a modifier do nothing
-      (vec![key('c'), key('C'), key('Q')], Some(0), vec![]),
-      (vec![code(Right), code(Right), key('c')], Some(2), vec![]),
+      // letters, the first ones of the buttons too, and `q` with a modifier do nothing
+      (vec![key('t'), key('f'), key('c'), key('Q')], Some(0), vec![]),
+      (vec![code(Right), code(Right), key('t')], Some(2), vec![]),
       (vec![key('y'), key('k'), key('n'), key('T'), code(Down)], Some(0), vec![]),
-      (vec![chord('t', KeyModifiers::CONTROL), chord('f', KeyModifiers::ALT)], Some(0), vec![]),
       (vec![chord('q', KeyModifiers::CONTROL)], Some(0), vec![]),
-      (vec![chord('t', KeyModifiers::SUPER)], Some(0), vec![]),
+      (vec![chord('q', KeyModifiers::SUPER)], Some(0), vec![]),
     ];
     for (keys, selected, sent) in cases {
       let (mut kill, fake) = FakeSys::kill(&[631]);
@@ -457,19 +446,24 @@ pub(super) mod tests {
   fn a_signal_that_fails_shows_why_over_ok() {
     let failing = Some((Some(631), Some(libc::EINVAL)));
     let (esc, q) = (code(KeyCode::Esc), key('q'));
-    // 631 at the key (`None`: exited), the key, the error shown, the signals sent, the key closing
+    let (term, force) =
+      (vec![code(KeyCode::Enter)], vec![code(KeyCode::Right), code(KeyCode::Enter)]);
+
+    // 631 at the keys (`None`: exited), the keys, the error, the signals sent, the closing key
     let cases = [
-      (None, key('t'), "Already exited", vec![], esc),
-      (Some((Some(2000), None)), key('t'), "Already exited", vec![], q),
-      (Some((None, None)), key('f'), "Already exited", vec![], esc),
-      (failing, code(KeyCode::Enter), "Invalid argument", vec![(631, libc::SIGTERM)], q),
+      (None, term.clone(), "Already exited", vec![], esc),
+      (Some((Some(2000), None)), term.clone(), "Already exited", vec![], q),
+      (Some((None, None)), force, "Already exited", vec![], esc),
+      (failing, term, "Invalid argument", vec![(631, libc::SIGTERM)], q),
     ];
-    for (proc, press, error, sent, close) in cases {
+    for (proc, keys, error, sent, close) in cases {
       let (mut kill, fake) = FakeSys::kill(&[631]);
       kill.open(&window_server(631));
       fake.set(631, proc);
-      // OK selected, the keys of the other buttons do nothing, Esc and `q` close
-      for key in [press, key('t'), key('f'), key('c'), code(KeyCode::Right)] {
+      keys.iter().for_each(|&key| kill.handle_key(key));
+
+      // OK selected, other keys do nothing, Esc and `q` close
+      for key in [key('t'), key('f'), key('c'), code(KeyCode::Right)] {
         kill.handle_key(key);
         assert_eq!(shown(&kill), Some((Err(error.into()), 0)), "{error}");
       }
@@ -537,10 +531,12 @@ pub(super) mod tests {
     for (width, height) in (0..70).flat_map(|w| (0..10).map(move |h| (w, h))) {
       render(&mut kill, width, height);
     }
-    // the path cut from the start, the buttons centred
+
+    // a plain title, the name, the owner, the path cut from the start, the buttons centred
     let popup = [
-      "╭─ Kill Microsoft Teams WebView Helper (Renderer)? ────────╮",
+      "╭─ Kill process? ──────────────────────────────────────────╮",
       "│                                                          │",
+      "│  Microsoft Teams WebView Helper (Renderer)               │",
       "│  pid 33928 · user                                        │",
       "│  …tents/MacOS/Microsoft Teams WebView Helper (Renderer)  │",
       "│                                                          │",
@@ -548,53 +544,54 @@ pub(super) mod tests {
       "│                                                          │",
       "╰──────────────────────────────────────────────────────────╯",
     ];
-    let buf = render(&mut kill, 60, 8);
+    let buf = render(&mut kill, 60, 9);
     let shown = rows(&buf);
     assert_eq!(shown, popup);
-    // the selected button reversed plain text; the others with dim brackets, the letter of their
-    // shortcut a key and the rest faint, Cancel (no shortcut) all faint; the path dim
+
+    // the selected button reversed plain text; the others with dim brackets and a faint label, no
+    // key in them; the name plain, the owner and the path dim
     let style = |text| {
       let cell = &buf[find(&shown, text)];
       (cell.fg, cell.modifier)
     };
     let selected = (theme::TEXT, Modifier::REVERSED);
-    let (bracket, key, label) = (
-      (theme::DIM, Modifier::empty()),
-      (theme::KEY, Modifier::empty()),
-      (theme::TEXT, Modifier::DIM),
-    );
+    let (bracket, label) = ((theme::DIM, Modifier::empty()), (theme::TEXT, Modifier::DIM));
     let terminate = ["[ Terminate", "Terminate", "erminate", "e ]", "]   [ Force"];
     assert_eq!(terminate.map(style), [selected; 5]);
     assert_eq!(
       ["[ Force", "Force", "orce", "l ]", "]   [ Cancel", "Cancel", "ancel", "el ]"].map(style),
-      [bracket, key, label, label, bracket, label, label, label]
+      [bracket, label, label, label, bracket, label, label, label]
     );
-    let (x, y) = find(&shown, "[ Cancel ]");
-    assert!((x..x + 10).all(|x| buf[(x, y)].fg != theme::KEY), "a key in Cancel");
-    assert_eq!(buf[find(&shown, "…tents")].fg, theme::DIM);
 
-    // the name cut before `?`, without the blank rows when low
+    let plain = (theme::TEXT, Modifier::empty());
+    assert_eq!(style("Microsoft"), plain);
+    assert_eq!([buf[find(&shown, "pid")].fg, buf[find(&shown, "…tents")].fg], [theme::DIM; 2]);
+
+    // without the blank rows when low
     let narrow = [
-      "╭─ Kill Microsoft Teams WebView Helper (Rende…? ─╮",
+      "╭─ Kill process? ────────────────────────────────╮",
+      "│  Microsoft Teams WebView Helper (Renderer)     │",
       "│  pid 33928 · user                              │",
       "│  …S/Microsoft Teams WebView Helper (Renderer)  │",
       "│  [ Terminate ]   [ Force kill ]   [ Cancel ]   │",
     ];
-    assert_eq!(rows(&render(&mut kill, 50, 6))[..4], narrow);
+    assert_eq!(rows(&render(&mut kill, 50, 7))[..5], narrow);
 
     // an error over OK
     kill.open(&window_server(1));
     let error = [
-      "╭─ Kill WindowServer ────────────────────────────────────╮",
+      "╭─ Can't kill ───────────────────────────────────────────╮",
       "│                                                        │",
       "│  Won't kill launchd                                    │",
+      "│  WindowServer                                          │",
       "│  pid 1 · _windowserver                                 │",
+      "│  …rameworks/SkyLight.framework/Resources/WindowServer  │",
       "│                                                        │",
       "│                         [ OK ]                         │",
       "│                                                        │",
       "╰────────────────────────────────────────────────────────╯",
     ];
-    let buf = render(&mut kill, 58, 8);
+    let buf = render(&mut kill, 58, 10);
     let shown = rows(&buf);
     assert_eq!(shown, error);
     for text in ["[ OK", "OK", "K ]"] {
@@ -616,7 +613,7 @@ pub(super) mod tests {
 
   /// The only test with the real system calls, on a child of its own.
   #[test]
-  fn t_terminates_a_real_child() {
+  fn enter_terminates_a_real_child() {
     let mut child = OwnChild(Command::new("sleep").arg("30").spawn().unwrap());
     let pid = child.0.id() as i32;
     let info = procs::bsd_info(pid).unwrap();
@@ -624,7 +621,7 @@ pub(super) mod tests {
     let started = Some((info.pbi_start_tvsec, info.pbi_start_tvusec));
     kill.open(&ProcInfo { name: "sleep".into(), started, ..window_server(pid) });
     assert_eq!(shown(&kill), Some((Ok(()), 0)));
-    kill.handle_key(key('t'));
+    kill.handle_key(code(KeyCode::Enter));
     assert_eq!(shown(&kill), None);
     assert_eq!(child.0.wait().unwrap().signal(), Some(libc::SIGTERM));
   }
