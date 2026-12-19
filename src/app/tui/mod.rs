@@ -1286,23 +1286,32 @@ mod tests {
       (m.disk_read, m.disk_write) = (Some(6 << 20), Some(1 << 20));
       (m.net_in, m.net_out) = (Some(825 << 10), Some(10 << 10));
     });
-    let buf = render_buffer(&mut app, 200, 50);
-    let border = row(&buf, PROC_Y - 1);
-    assert!(
-      border.starts_with("╰─ disk   6M/s read   1M/s write ─ net 825K/s in  10K/s out ──"),
-      "{border}"
-    );
+    // disk and net centered together, 8 border cells apart
+    let border = |app: &mut App, width, height| {
+      let buf = render_buffer(app, width, height);
+      let y = (0..height).find(|&y| row(&buf, y).starts_with('╰')).unwrap();
+      row(&buf, y)
+    };
+    let (disk, net) = (" disk ↓  6M/s ↑  1M/s ", " net ↓825K/s ↑ 10K/s ");
+    let dashes = |n| "─".repeat(n);
+    let line = |left, right| format!("╰{}{disk}{}{net}{}╯", dashes(left), dashes(8), dashes(right));
+    assert_eq!(border(&mut app, 80, 24), line(13, 14));
+    assert_eq!(border(&mut app, 66, 20), line(6, 7));
 
-    // a part that doesn't fit is left out whole
-    let text =
-      |app: &App, room| app.io_text(room).iter().map(|x| x.content.to_string()).collect::<String>();
-    assert_eq!(text(&app, 40), "disk   6M/s read   1M/s write");
-    assert_eq!(text(&app, 20), "");
+    // centered in the room the hints leave, closer together, then net is left out
+    assert!(app.handle_key(key('p')).is_continue());
+    let hints = " ? | procs | mac | -/+ 1000ms ─╯";
+    assert_eq!(border(&mut app, 80, 24), format!("╰─{disk}──{net}─{hints}"));
+    assert_eq!(border(&mut app, 66, 20), format!("╰{}{disk}{}{hints}", dashes(5), dashes(6)));
+    assert!(app.handle_key(key('p')).is_continue());
 
     // 1000–1023 K is 1.0M, 1000–1023 M is 1.0G and 13.5G is 14G, so a rate stays in 4 cells
+    let text = |app: &App| {
+      app.io_parts()[0].iter().flatten().map(|x| x.content.to_string()).collect::<String>()
+    };
     for (bytes, rate) in [(1010 << 10, "1.0M"), (1010 << 20, "1.0G"), (27 << 29, " 14G")] {
       app.latest.disk_read = Some(bytes);
-      assert_eq!(text(&app, 40), format!("disk {rate}/s read   1M/s write"));
+      assert_eq!(text(&app), format!("disk ↓{rate}/s ↑  1M/s"));
     }
 
     // a part without its readings is left out
