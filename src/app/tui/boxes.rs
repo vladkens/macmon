@@ -281,17 +281,16 @@ fn cut_spans(spans: Vec<Span<'static>>, max: usize) -> Vec<Span<'static>> {
   cut
 }
 
-/// Draws `hints` (right-aligned) and a text (left) over the bottom border of box `area`. Like
-/// titles, they keep a border cell next to the corners and between each other. The hints come
-/// first and drop from the end when the border is too short, so `?` stays as long as it fits.
-/// The text gets the cells left: `text` makes it for that many cells (without its blank cells), and
-/// it is cut with `…` when longer, or left out with fewer than `BORDER_TEXT_MIN`.
+/// Draws `hints` (right-aligned) and a text (left) over the bottom border of box `area`, a border
+/// cell from the corners and each other. The hints drop from the end when the border is too
+/// short, so `?` stays as long as it fits. The text gets the cells left: `text` makes it for that
+/// many cells, cut with `…` or left out under `BORDER_TEXT_MIN`. Returns the end of those cells.
 pub(super) fn render_bottom_border(
   f: &mut Frame,
   area: Rect,
   hints: Vec<Vec<Span<'static>>>,
   text: impl FnOnce(usize) -> Vec<Span<'static>>,
-) {
+) -> u16 {
   let y = area.bottom() - 1;
   let mut free = area.width.saturating_sub(4);
 
@@ -311,6 +310,8 @@ pub(super) fn render_bottom_border(
       f.buffer_mut().set_line(area.x + 2, y, &padded(spans), room + 2);
     }
   }
+
+  area.x + 2 + free
 }
 
 // MARK: Metric boxes
@@ -387,7 +388,29 @@ impl App {
     }
 
     let hints = if plan.proc.is_none() { self.footer_hints() } else { vec![] };
-    render_bottom_border(f, area, hints, |room| self.io_text(room));
+    let end = render_bottom_border(f, area, hints, |_| vec![]);
+    self.render_io(f, area, end);
+  }
+
+  /// Draws the disk and network rates over the bottom border of the metrics box `area`, before
+  /// cell `end`: each part at the left of its half, or right after the part before when the hints
+  /// take its place; a part that doesn't fit even then is left out whole.
+  fn render_io(&self, f: &mut Frame, area: Rect, end: u16) {
+    // a cell before the left edge of the first box of each half, as `split_row` places them
+    let halves = [area.x + 2, area.x + 2 + area.width.saturating_sub(2) / 2];
+    let mut next = area.x + 2;
+    for (part, half) in self.io_parts().into_iter().zip(halves) {
+      let Some(spans) = part else { continue };
+      let line = padded(spans);
+      let width = width_u16(&line);
+      let x = if half >= next && half + width <= end { half } else { next };
+      if x + width > end {
+        break;
+      }
+
+      f.buffer_mut().set_line(x, area.bottom() - 1, &line, width);
+      next = x + width + 1;
+    }
   }
 
   /// Chip as in the original UI (`Apple M3 Pro (6E+6P+18GPU 36GB)`) left, `macmon vX` right; the
@@ -667,7 +690,13 @@ mod tests {
       let hints = vec![hint("?", "help"), hint("q", "quit")];
       let power = |_: usize| vec![text("Power 6.60W"), dim(" (6.60, 6.60)")];
       let mut term = Terminal::new(TestBackend::new(width, 1)).unwrap();
-      term.draw(|f| render_bottom_border(f, f.area(), hints, power)).unwrap().buffer.clone()
+      term
+        .draw(|f| {
+          render_bottom_border(f, f.area(), hints, power);
+        })
+        .unwrap()
+        .buffer
+        .clone()
     };
     let border = |width| {
       let buf = draw(width);
