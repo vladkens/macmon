@@ -1078,9 +1078,8 @@ mod tests {
       let cells: String = (gauge.left()..gauge.right()).map(|x| buf[(x, y)].symbol()).collect();
       assert_eq!(cells, line, "row {y}");
     }
-    // the key hints show the interval
-    let hints = " mac | -/+ 1250ms ─╯";
-    assert!(row(&buf, 49).ends_with(hints), "{}", row(&buf, 49));
+    // the key hints show the interval in seconds
+    assert!(row(&buf, 49).ends_with(" ? | -/+ 1.25s ─╯"), "{}", row(&buf, 49));
 
     assert!(app.handle_key(key('v')).is_continue());
     assert_eq!(app.cfg.view_type, ViewType::Graph);
@@ -1106,13 +1105,11 @@ mod tests {
     assert!(render_to_string(&mut app, 200, 50).contains("collecting…"));
     assert!(app.procs_visible());
 
-    // a window too small for the list keeps it hidden whatever the setting: `p` changes nothing,
-    // and the key hints leave it out
-    let buf = render_buffer(&mut app, 100, 12);
+    // a window too small for the list keeps it hidden whatever the setting: `p` changes nothing
+    render_buffer(&mut app, 100, 12);
     assert!(!app.procs_visible());
     assert!(app.handle_key(key('p')).is_continue());
     assert!(app.cfg.show_procs);
-    assert!(row(&buf, 11).contains(" ? | mac "), "{}", row(&buf, 11));
   }
 
   #[test]
@@ -1298,11 +1295,11 @@ mod tests {
     assert_eq!(border(&mut app, 80, 24), line(13, 14));
     assert_eq!(border(&mut app, 66, 20), line(6, 7));
 
-    // centered in the room the hints leave, closer together, then net is left out
+    // the same cells with the list hidden while the hints leave room, then left of them and closer
     assert!(app.handle_key(key('p')).is_continue());
-    let hints = " ? | procs | mac | -/+ 1000ms ─╯";
-    assert_eq!(border(&mut app, 80, 24), format!("╰─{disk}──{net}─{hints}"));
-    assert_eq!(border(&mut app, 66, 20), format!("╰{}{disk}{}{hints}", dashes(5), dashes(6)));
+    let hints = " ? | -/+ 1s ─╯";
+    assert_eq!(border(&mut app, 80, 24), format!("{}─{hints}", line(13, 0).trim_end_matches('╯')));
+    assert_eq!(border(&mut app, 66, 20), format!("╰─{disk}{}{net}─{hints}", dashes(6)));
     assert!(app.handle_key(key('p')).is_continue());
 
     // 1000–1023 K is 1.0M, 1000–1023 M is 1.0G and 13.5G is 14G, so a rate stays in 4 cells

@@ -238,6 +238,12 @@ pub(super) fn join(items: impl IntoIterator<Item = Vec<Span<'static>>>) -> Vec<S
   spans
 }
 
+/// Milliseconds as seconds with up to two decimals: `0.25s`, `1s`, `10s`.
+fn seconds(msec: u32) -> String {
+  let secs = format!("{:.2}", f64::from(msec) / 1000.0);
+  format!("{}s", secs.trim_end_matches('0').trim_end_matches('.'))
+}
+
 /// `spans` with a blank cell at both ends.
 fn padded(spans: Vec<Span<'static>>) -> Line<'static> {
   let mut line = vec![Span::raw(" ")];
@@ -343,25 +349,18 @@ impl App {
     Span::styled(format!("{:.decimals$}%", load * 100.0), gradient(load))
   }
 
-  /// Key hints for the bottom border of the lowest box: `? | procs | mac | -/+ 1000ms` (no `procs`
-  /// while the list doesn't fit), `? | esc back` on the Mac page, or `enter keep | esc clear` while
-  /// a filter is typed.
+  /// Key hints for the bottom border of the lowest box: `? | -/+ 1s` (the help lists the other
+  /// keys), `? | esc back` on the Mac page, or `enter keep | esc clear` while a filter is typed.
   pub(super) fn footer_hints(&self) -> Vec<Vec<Span<'static>>> {
     if self.proc_view.typing() {
       return vec![hint("enter", "keep"), hint("esc", "clear")];
     }
 
-    let mut hints = vec![hint("?", "")];
     if self.system {
       return vec![hint("?", ""), hint("esc", "back")];
     }
 
-    if self.procs_fit {
-      hints.push(hint("p", "procs"));
-    }
-
-    hints.extend([hint("m", "mac"), hint("-/+", format!("{}ms", self.cfg.interval()))]);
-    hints
+    vec![hint("?", ""), hint("-/+", seconds(self.cfg.interval()))]
   }
 
   /// Metrics box: chip and version in the title, the metric boxes inside and the key hints on the
@@ -395,8 +394,8 @@ impl App {
   }
 
   /// Draws the disk and network rates over the bottom border of the metrics box `area`, centered
-  /// together before cell `end`, `IO_GAP` border cells apart or fewer when tight; net is left out
-  /// when even one doesn't fit. The rates have fixed widths, so the line holds still.
+  /// together on the whole border, `IO_GAP` border cells apart, and moved left or closer only when
+  /// the hints from cell `end` are in the way; net is left out when even one cell doesn't fit.
   fn render_io(&self, f: &mut Frame, area: Rect, end: u16) {
     let room = end.saturating_sub(area.x + 2);
     let mut lines: Vec<_> = self.io_parts().into_iter().flatten().map(padded).collect();
@@ -411,7 +410,8 @@ impl App {
     }
 
     let gap = if lines.len() > 1 { IO_GAP.min(room - width) } else { 0 };
-    let mut x = area.x + 2 + (room - width - gap) / 2;
+    let centered = (area.width.saturating_sub(4) - width - gap) / 2;
+    let mut x = area.x + 2 + centered.min(room - width - gap);
     for line in lines {
       let width = width_u16(&line);
       f.buffer_mut().set_line(x, area.bottom() - 1, &line, width);
@@ -590,9 +590,18 @@ mod tests {
   use ratatui::text::Span;
 
   use super::{
-    Titles, draw_box, draw_scrollbar, fit_titles, hint, place_titles, render_bottom_border,
+    Titles, draw_box, draw_scrollbar, fit_titles, hint, place_titles, render_bottom_border, seconds,
   };
   use crate::tui::theme::{self, dim, text};
+
+  #[test]
+  fn the_interval_reads_in_seconds() {
+    for (msec, label) in
+      [(100, "0.1s"), (250, "0.25s"), (333, "0.33s"), (1000, "1s"), (10000, "10s")]
+    {
+      assert_eq!(seconds(msec), label);
+    }
+  }
 
   #[test]
   fn a_scrollbar_needs_3_rows() {
