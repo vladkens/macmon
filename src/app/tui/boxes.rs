@@ -25,6 +25,8 @@ const GIB: f64 = (1u64 << 30) as f64;
 const SEPARATOR: &str = " | ";
 /// Fewest cells worth a text on the left of a bottom border; with less room it is left out.
 const BORDER_TEXT_MIN: u16 = 8;
+/// Border cells between the disk and the network rates.
+const IO_GAP: u16 = 8;
 /// Least full height of a power graph (mW), so an idle 0.05 W doesn't fill its box.
 const POWER_FLOOR_MW: u64 = 2000;
 /// The same for the total power box: the whole Mac draws a few watts even at rest.
@@ -392,24 +394,28 @@ impl App {
     self.render_io(f, area, end);
   }
 
-  /// Draws the disk and network rates over the bottom border of the metrics box `area`, before
-  /// cell `end`: each part at the left of its half, or right after the part before when the hints
-  /// take its place; a part that doesn't fit even then is left out whole.
+  /// Draws the disk and network rates over the bottom border of the metrics box `area`, centered
+  /// together before cell `end`, `IO_GAP` border cells apart or fewer when tight; net is left out
+  /// when even one doesn't fit. The rates have fixed widths, so the line holds still.
   fn render_io(&self, f: &mut Frame, area: Rect, end: u16) {
-    // a cell before the left edge of the first box of each half, as `split_row` places them
-    let halves = [area.x + 2, area.x + 2 + area.width.saturating_sub(2) / 2];
-    let mut next = area.x + 2;
-    for (part, half) in self.io_parts().into_iter().zip(halves) {
-      let Some(spans) = part else { continue };
-      let line = padded(spans);
-      let width = width_u16(&line);
-      let x = if half >= next && half + width <= end { half } else { next };
-      if x + width > end {
-        break;
-      }
+    let room = end.saturating_sub(area.x + 2);
+    let mut lines: Vec<_> = self.io_parts().into_iter().flatten().map(padded).collect();
+    let parts = |lines: &[Line]| lines.iter().map(width_u16).sum::<u16>();
+    if lines.len() > 1 && parts(&lines) + 1 > room {
+      lines.pop();
+    }
 
+    let width = parts(&lines);
+    if lines.is_empty() || width > room {
+      return;
+    }
+
+    let gap = if lines.len() > 1 { IO_GAP.min(room - width) } else { 0 };
+    let mut x = area.x + 2 + (room - width - gap) / 2;
+    for line in lines {
+      let width = width_u16(&line);
       f.buffer_mut().set_line(x, area.bottom() - 1, &line, width);
-      next = x + width + 1;
+      x += width + gap;
     }
   }
 

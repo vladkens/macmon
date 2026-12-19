@@ -1286,7 +1286,7 @@ mod tests {
       (m.disk_read, m.disk_write) = (Some(6 << 20), Some(1 << 20));
       (m.net_in, m.net_out) = (Some(825 << 10), Some(10 << 10));
     });
-    // disk under the left half, net under the right half, at the left edge of the ANE box
+    // disk and net centered together, 8 border cells apart
     let border = |app: &mut App, width, height| {
       let buf = render_buffer(app, width, height);
       let y = (0..height).find(|&y| row(&buf, y).starts_with('╰')).unwrap();
@@ -1294,14 +1294,15 @@ mod tests {
     };
     let (disk, net) = (" disk ↓  6M/s ↑  1M/s ", " net ↓825K/s ↑ 10K/s ");
     let dashes = |n| "─".repeat(n);
-    assert_eq!(border(&mut app, 80, 24), format!("╰─{disk}{}{net}{}╯", dashes(17), dashes(17)));
-    assert_eq!(border(&mut app, 66, 20), format!("╰─{disk}{}{net}{}╯", dashes(10), dashes(10)));
+    let line = |left, right| format!("╰{}{disk}{}{net}{}╯", dashes(left), dashes(8), dashes(right));
+    assert_eq!(border(&mut app, 80, 24), line(13, 14));
+    assert_eq!(border(&mut app, 66, 20), line(6, 7));
 
-    // the hints take the right half: net comes right after disk, then it is left out
+    // centered in the room the hints leave, closer together, then net is left out
     assert!(app.handle_key(key('p')).is_continue());
     let hints = " ? | procs | mac | -/+ 1000ms ─╯";
-    assert_eq!(border(&mut app, 80, 24), format!("╰─{disk}─{net}──{hints}"));
-    assert_eq!(border(&mut app, 66, 20), format!("╰─{disk}{}{hints}", dashes(10)));
+    assert_eq!(border(&mut app, 80, 24), format!("╰─{disk}──{net}─{hints}"));
+    assert_eq!(border(&mut app, 66, 20), format!("╰{}{disk}{}{hints}", dashes(5), dashes(6)));
     assert!(app.handle_key(key('p')).is_continue());
 
     // 1000–1023 K is 1.0M, 1000–1023 M is 1.0G and 13.5G is 14G, so a rate stays in 4 cells
