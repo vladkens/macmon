@@ -20,9 +20,9 @@ const NAME_WIDTH: usize = 11;
 const VALUE_WIDTH: usize = 12;
 const COLUMN_WIDTH: usize = 9;
 /// What `processes` reads when the window has no room for the list, and a shown column the list
-/// has no room for.
+/// has no room for, in yellow: a bigger window shows them.
 const NO_ROOM: &str = "no room";
-const NO_FIT: &str = "doesn't fit";
+const NO_FIT: &str = "needs a wider window";
 /// Blank cells between the settings and the columns, at most.
 const GAP: u16 = 8;
 
@@ -164,7 +164,9 @@ impl App {
         setting("usage", pick(cfg.ratio_mode == RatioMode::Scaled, "by frequency", "busy time"))
       }
       Row::Interval => setting("interval", &seconds(cfg.interval())),
-      Row::Procs if !self.procs_fit => setting("processes", NO_ROOM),
+      Row::Procs if !self.procs_fit => {
+        Line::from(vec![quiet(&format!("{:<NAME_WIDTH$}", "processes")), theme::caution(NO_ROOM)])
+      }
       Row::Procs => setting("processes", pick(cfg.show_procs, "shown", "hidden")),
       Row::Column(column) => {
         let shown = self.proc_view.columns.contains(&column);
@@ -174,7 +176,7 @@ impl App {
           true if self.proc_view.fits(width, column) => {
             Line::from(vec![text(name), quiet(column.about())])
           }
-          true => Line::from(vec![text(name), text(NO_FIT)]),
+          true => Line::from(vec![text(name), theme::caution(NO_FIT)]),
         }
       }
     }
@@ -265,7 +267,7 @@ mod tests {
 
   use ratatui::buffer::Buffer;
   use ratatui::crossterm::event::{KeyCode, MouseButton, MouseEventKind};
-  use ratatui::style::Modifier;
+  use ratatui::style::{Color, Modifier};
 
   use crate::config::{ProcSort, TempConfig, ViewType};
   use crate::tui::tests::{
@@ -296,8 +298,8 @@ mod tests {
     "│                                        ✓ MEM    memory in use                │",
     "│                                        ✓ GPU%   share of GPU time            │",
     "│                                        ✓ POWER  CPU power + GPU share        │",
-    "│                                        ✓ DISK   doesn't fit                  │",
-    "│                                        ✓ NET    doesn't fit                  │",
+    "│                                        ✓ DISK   needs a wider window         │",
+    "│                                        ✓ NET    needs a wider window         │",
     "│                                                                              │",
     "╰───────────────────────────────────── ? | ← → gauge | tab columns | esc back ─╯",
   ];
@@ -520,7 +522,7 @@ mod tests {
     assert!(press(&mut app, KeyCode::Right).is_continue());
     assert!(app.proc_view.columns.contains(&ProcSort::App));
     let (buf, top, rows) = page(&mut app, 80, 24);
-    assert!(rows[3].contains("✓ APP    doesn't fit "), "{}", rows[3]);
+    assert!(rows[3].contains("✓ APP    needs a wider window "), "{}", rows[3]);
     assert!(rows[13].ends_with("─ ? | ← → hide | tab settings | esc back ─╯"), "{}", rows[13]);
     let x = x_of(&rows[3], "✓ APP");
     assert_eq!(buf[(x + 2, top + 3)].modifier, Modifier::REVERSED);
@@ -561,19 +563,22 @@ mod tests {
   }
 
   #[test]
-  fn a_shown_column_the_list_has_no_room_for_reads_doesnt_fit() {
+  fn a_shown_column_the_list_has_no_room_for_asks_for_a_wider_window_in_yellow() {
     let mut app = with_procs(test_app(), varied_procs());
     assert!(app.handle_key(key('o')).is_continue());
     let missing = |app: &mut App, width| {
       let rows = page(app, width, 24).2;
       let named = ["TIME", "DISK", "NET"].into_iter();
       named
-        .filter(|name| rows.iter().any(|r| r.contains(&format!("✓ {name:<7}doesn't fit"))))
+        .filter(|name| rows.iter().any(|r| r.contains(&format!("✓ {name:<7}needs a wider window"))))
         .collect::<Vec<_>>()
     };
     assert_eq!(missing(&mut app, 120), [] as [&str; 0]);
     assert_eq!(missing(&mut app, 80), ["DISK", "NET"]);
     assert_eq!(missing(&mut app, 66), ["TIME", "DISK", "NET"]);
+    let (buf, top, rows) = page(&mut app, 80, 24);
+    let y = rows.iter().position(|r| r.contains("DISK")).unwrap();
+    assert_eq!(buf[(x_of(&rows[y], "needs"), top + y as u16)].fg, Color::Yellow);
 
     // without USER the list has room for TIME again; a hidden column reads what it shows
     assert!(press(&mut app, KeyCode::Tab).is_continue() && app.handle_key(key('j')).is_continue());
@@ -607,7 +612,9 @@ mod tests {
       assert_eq!((top, rows.len()), (8, 12), "list {list}");
       assert!(rows[1].starts_with("│  settings                      columns "), "{}", rows[1]);
       assert!(rows[2].starts_with("│  view       graph                APP    app it belongs to "));
-      assert!(rows[10].starts_with("│                                ✓ NET    doesn't fit "));
+      assert!(
+        rows[10].starts_with("│                                ✓ NET    needs a wider window ")
+      );
       assert!(rows[11].ends_with("─ ? | ← → gauge | tab columns | esc back ─╯"));
     }
 
@@ -637,6 +644,8 @@ mod tests {
     // 80x12, no room for the list: the page takes the screen, and `processes` can't change
     let (_, top, rows) = page(&mut app, 80, 12);
     assert!(top == 0 && rows[5].contains("processes  no room"), "{rows:#?}");
+    let buf = page(&mut app, 80, 12).0;
+    assert_eq!(buf[(x_of(&rows[5], "no room"), 5)].fg, Color::Yellow);
     assert!(press(&mut app, KeyCode::Tab).is_continue());
     for _ in 0..3 {
       assert!(app.handle_key(key('j')).is_continue());

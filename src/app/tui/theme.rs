@@ -43,6 +43,11 @@ pub(super) fn paused() -> Span<'static> {
   Span::styled("paused", Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD))
 }
 
+/// What a bigger window would change, such as a column the list has no room for: yellow (ANSI 3).
+pub(super) fn caution<'a>(text: impl Into<Cow<'a, str>>) -> Span<'a> {
+  Span::styled(text, Color::Yellow)
+}
+
 /// A filter word that is ignored: red (ANSI 1).
 pub(super) fn warn<'a>(text: impl Into<Cow<'a, str>>) -> Span<'a> {
   Span::styled(text, Color::Red)
