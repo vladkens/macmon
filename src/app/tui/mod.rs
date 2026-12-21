@@ -1165,8 +1165,8 @@ mod tests {
       let cells: String = (gauge.left()..gauge.right()).map(|x| buf[(x, y)].symbol()).collect();
       assert_eq!(cells, line, "row {y}");
     }
-    // the key hints show the interval in seconds
-    assert!(row(&buf, 49).ends_with(" ? | -/+ 2s ─╯"), "{}", row(&buf, 49));
+    // the key hints name what isn't on screen
+    assert!(row(&buf, 49).ends_with(" ? | options | Mac | p hide ─╯"), "{}", row(&buf, 49));
 
     assert!(app.handle_key(key('v')).is_continue());
     assert_eq!(app.cfg.view_type, ViewType::Graph);
@@ -1391,12 +1391,12 @@ mod tests {
 
     // from the left when the hints share the border, closer when tight
     assert!(app.handle_key(key('p')).is_continue());
-    let hints = " ? | -/+ 1s ─╯";
+    let hints = " ? | processes ─╯";
     assert_eq!(
       border(&mut app, 80, 24),
-      format!("╰─{disk}{}{net}{}{hints}", dashes(8), dashes(13))
+      format!("╰─{disk}{}{net}{}{hints}", dashes(8), dashes(10))
     );
-    assert_eq!(border(&mut app, 66, 20), format!("╰─{disk}{}{net}─{hints}", dashes(6)));
+    assert_eq!(border(&mut app, 66, 20), format!("╰─{disk}{}{net}─{hints}", dashes(3)));
     assert!(app.handle_key(key('p')).is_continue());
 
     // 1000–1023 K is 1.0M, 1000–1023 M is 1.0G and 13.5G is 14G, so a rate stays in 4 cells

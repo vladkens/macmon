@@ -349,8 +349,9 @@ impl App {
     Span::styled(format!("{:.decimals$}%", load * 100.0), gradient(load))
   }
 
-  /// Key hints for the bottom border of the lowest box: `? | -/+ 1s` (the help lists the other
-  /// keys), `? | esc back` on the Mac page, or `enter keep | esc cancel` while a filter is typed.
+  /// Key hints for the bottom border of the lowest box: the keys of what isn't on screen, `? |
+  /// options | Mac | p hide` under the list and only `? | processes` without it, where the rates
+  /// share the border; `? | esc back` on the Mac page, `enter keep | esc cancel` while typing.
   pub(super) fn footer_hints(&self) -> Vec<Vec<Span<'static>>> {
     if self.proc_view.typing() {
       return vec![hint("enter", "keep"), hint("esc", "cancel")];
@@ -360,7 +361,12 @@ impl App {
       return vec![hint("?", ""), hint("esc", "back")];
     }
 
-    vec![hint("?", ""), hint("-/+", seconds(self.cfg.interval()))]
+    if self.procs_visible() {
+      return vec![hint("?", ""), hint("o", "options"), hint("m", "Mac"), hint("p", "hide")];
+    }
+
+    let procs = self.procs_fit.then(|| hint("p", "processes"));
+    [hint("?", "")].into_iter().chain(procs).collect()
   }
 
   /// Metrics box: chip and version in the title, the metric boxes inside and the key hints on the
