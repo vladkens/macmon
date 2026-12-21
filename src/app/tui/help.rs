@@ -34,7 +34,7 @@ pub(super) enum Screen {
 const PROCS: &[Key] = &[
   ("/", "filter: node mem:>1g !user:root"),
   ("f", "turn the saved filter off / on"),
-  ("enter", "open files and sockets"),
+  ("enter i", "open files and sockets"),
   ("e", "show in Finder"),
   ("c", "copy the path"),
   ("d", "kill"),
@@ -42,7 +42,8 @@ const PROCS: &[Key] = &[
   ("space", "pause / resume the list"),
 ];
 
-const METRICS: &[Key] = &[("o", "options"), ("m", "the Mac: chip, disk, battery")];
+const METRICS: &[Key] =
+  &[("o", "options: view, interval, processes, columns"), ("m", "the Mac: chip, disk, battery")];
 
 const FILES: &[Key] = &[
   ("/", "filter"),
@@ -167,15 +168,15 @@ mod tests {
     let procs = text(Screen::Procs);
     assert!(procs.contains("╭─ processes ─") && procs.contains("─ esc close ─╯"), "{procs}");
     let (filter, options) =
-      (procs.find("/       filter").unwrap(), procs.find("o       options").unwrap());
+      (procs.find("/       filter").unwrap(), procs.find("o       options:").unwrap());
     assert!(filter < options);
 
     let metrics = text(Screen::Metrics);
     assert!(metrics.contains("╭─ macmon ─") && metrics.contains("m       the Mac"));
-    assert!(metrics.contains("o       options") && !metrics.contains("filter"));
+    assert!(metrics.contains("o       options: view") && !metrics.contains("filter"));
 
     // nothing that can be guessed or that the options show
-    for what in ["deselect", "quit", "j k", "interval", "gauge", "columns"] {
+    for what in ["deselect", "quit", "j k", "update interval", "gauge", "show / hide"] {
       assert!(!procs.contains(what), "{what}");
     }
 
@@ -202,7 +203,7 @@ mod tests {
 
     assert_eq!(style("kill", "d"), [key]);
     assert_eq!(style("sort by", "s S"), [key; 3]);
-    assert_eq!(style("open files", "enter"), [key; 5]);
+    assert_eq!(style("open files", "enter i"), [key; 7]);
     assert_eq!(style("sort by", "sort"), [plain; 4]);
   }
 
