@@ -111,14 +111,14 @@ impl ProcSort {
     }
   }
 
-  /// What the column shows, for the options window.
+  /// What the column shows, for the options page.
   pub(super) fn about(self) -> &'static str {
     match self {
       Self::Pid | Self::Name => "",
-      Self::App => "app the process belongs to",
+      Self::App => "app it belongs to",
       Self::User => "owner of the process",
       Self::Cpu => "100% is one busy core",
-      Self::Time => "CPU time since it started",
+      Self::Time => "CPU time since start",
       Self::Mem => "memory in use",
       Self::Power => "CPU power + GPU share",
       Self::Gpu => "share of GPU time",
@@ -1027,11 +1027,17 @@ impl ProcView {
   }
 
   /// Shows the `saved` columns in place of the default ones, and the sorted one with either: it is
-  /// on screen anyway, and the options window has to say so.
+  /// on screen anyway, and the options page has to say so.
   pub(super) fn show(&mut self, saved: Option<&[ProcSort]>) {
     let shown = saved.unwrap_or(&self.columns);
     let on = |c: &ProcSort| shown.contains(c) || *c == self.sort;
     self.columns = OPTIONAL.iter().copied().filter(on).collect();
+  }
+
+  /// Whether a list `width` cells wide, borders included, has room for `column`.
+  pub(super) fn fits(&self, width: u16, column: ProcSort) -> bool {
+    let columns = fit_columns(width.saturating_sub(4), self.sort, &self.columns);
+    columns.iter().any(|&(c, _)| c == column)
   }
 
   /// Shows or hides `column`. A hidden column can't stay the sort key, as that one is always on

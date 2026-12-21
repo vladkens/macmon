@@ -25,6 +25,8 @@ pub(super) enum Screen {
   System,
   /// The open files of a process (`i`).
   Files,
+  /// The options page (`o`).
+  Options,
 }
 
 const PROCS: &[Key] = &[
@@ -45,7 +47,7 @@ const METRICS: &[Key] = &[
   ("m", "the Mac: chip, disk, battery"),
   ("o", "options"),
   ("v", "graph / gauge"),
-  ("r", "usage weighted by frequency or not"),
+  ("r", "usage by frequency or busy time"),
   ("- +", "update interval"),
 ];
 
@@ -64,6 +66,15 @@ const BACK: &[Key] = &[("esc i", "back to the processes")];
 
 const MAC: &[Key] = &[("esc m", "back to the metrics")];
 
+const OPTIONS: &[Key] = &[
+  ("j k g G", "down, up, the first row, the last"),
+  ("space", "the next value, show / hide a column"),
+  ("← →", "the previous or the next value"),
+  ("v r p", "as on the metrics"),
+  ("- +", "update interval"),
+  ("esc o", "back"),
+];
+
 /// Last line of the help, centered after a blank one: `SUPPORT_TEXT` links to `SUPPORT_URL`.
 const SUPPORT_PREFIX: &str = "Like macmon? Support it: ";
 const SUPPORT_TEXT: &str = "buymeacoffee.com/vladkens";
@@ -75,6 +86,7 @@ impl Screen {
       Self::Metrics | Self::System => "macmon",
       Self::Procs => "processes",
       Self::Files => "open files",
+      Self::Options => "options",
     }
   }
 
@@ -85,6 +97,7 @@ impl Screen {
       Self::Procs => &[&[PROCS], &[METRICS, EVERY]],
       Self::System => &[&[MAC]],
       Self::Files => &[&[FILES], &[BACK]],
+      Self::Options => &[&[OPTIONS]],
     }
   }
 }

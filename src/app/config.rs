@@ -188,6 +188,12 @@ impl Config {
     self.set_interval(TUI_STEPS.into_iter().find(|&x| x > msec).unwrap_or(TUI_MAX_MS));
   }
 
+  /// The next longer interval of `TUI_STEPS`, after the longest the shortest.
+  pub fn cycle_interval(&mut self) {
+    let msec = self.interval();
+    self.set_interval(TUI_STEPS.into_iter().find(|&x| x > msec).unwrap_or(TUI_MIN_MS));
+  }
+
   pub fn toggle_view_type(&mut self) {
     self.view_type = match self.view_type {
       ViewType::Graph => ViewType::Gauge,

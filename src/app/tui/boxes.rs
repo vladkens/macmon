@@ -269,7 +269,7 @@ fn fit_joined(room: u16, items: &[u16]) -> usize {
 }
 
 /// `spans` cut to `max` cells, ending with a dim `…` when cut (right after the last word kept).
-fn cut_spans(spans: Vec<Span<'static>>, max: usize) -> Vec<Span<'static>> {
+pub(super) fn cut_spans(spans: Vec<Span<'static>>, max: usize) -> Vec<Span<'static>> {
   if spans.iter().map(Span::width).sum::<usize>() <= max {
     return spans;
   }

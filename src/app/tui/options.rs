@@ -1,24 +1,30 @@
-//! Options window (`o`): the settings of `v`, `r`, `-` / `+` and `p` and the columns of the
-//! process list in one place, switched with the arrows and Space instead of a key each.
+//! Options page (`o`): the settings of `v`, `r`, `-` / `+` and `p` and the columns of the process
+//! list, in place of the list under the live metrics box, as htop's setup under its meters.
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, MouseButton, MouseEvent, MouseEventKind};
-use ratatui::layout::{Constraint, Position, Rect};
+use ratatui::layout::{Margin, Position, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Clear;
 
 use super::App;
 use super::boxes::{
-  Titles, cells, draw_box, draw_divider, draw_scrollbar, hint, render_bottom_border, seconds,
+  Titles, cells, cut_spans, draw_box, draw_scrollbar, hint, render_bottom_border, seconds,
 };
 use super::proc_view::{OPTIONAL, nav_code, scroll_offset, step};
-use super::theme::{self, dim, faint, heading, text};
+use super::theme::{self, faint, heading, text};
 use crate::config::{ProcSort, RatioMode, ViewType};
 
-/// Width of the window with its borders: the longest column row with a blank cell on both sides.
-const WIDTH: u16 = 42;
-/// Cells before the value of a setting or what a column shows, so they line up.
-const NAME_WIDTH: usize = 13;
+/// Cells of a setting's name, of its longest value (`by frequency`), and of a column's check mark
+/// and name.
+const NAME_WIDTH: usize = 11;
+const VALUE_WIDTH: usize = 12;
+const COLUMN_WIDTH: usize = 9;
+/// What `processes` reads when the window has no room for the list, and a shown column the list
+/// has no room for.
+const NO_ROOM: &str = "no room";
+const NO_FIT: &str = "doesn't fit";
+/// Blank cells between the settings and the columns, at most.
+const GAP: u16 = 8;
 
 /// A row the cursor goes over: a setting or a column of the process list.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -37,43 +43,29 @@ fn rows() -> Vec<Row> {
   SETTINGS.into_iter().chain(OPTIONAL.iter().map(|&c| Row::Column(c))).collect()
 }
 
-/// A line of the window: row `i` of `rows()`, the divider over the columns or a blank line.
-#[derive(Clone, Copy, PartialEq)]
-enum Item {
-  Row(usize),
-  Divider,
-  Blank,
+/// The block of row `i` of `rows()` (0 the settings, 1 the columns) and its line in the block.
+fn line_of(i: usize) -> (usize, usize) {
+  i.checked_sub(SETTINGS.len()).map_or((0, i), |line| (1, line))
 }
 
-/// The lines of the window: the settings, the `columns` divider, the columns; with `gaps` a blank
-/// line on both sides of each section.
-fn items(gaps: bool) -> Vec<Item> {
-  let gap = gaps.then_some(Item::Blank);
-  let settings = (0..SETTINGS.len()).map(Item::Row);
-  let columns = (SETTINGS.len()..rows().len()).map(Item::Row);
-  let items = gap.into_iter().chain(settings).chain(gap).chain([Item::Divider]).chain(gap);
-  items.chain(columns).chain(gap).collect()
-}
-
-/// State of the open window.
+/// State of the open page.
 #[derive(Debug, Default)]
 pub(super) struct Options {
   /// Row of the cursor in `rows()`.
   at: usize,
-  /// First line on screen.
-  offset: usize,
-  /// Lines on screen at the last render, the PgUp / PgDn step.
-  page: usize,
-  /// The window at the last render, borders included, and its rows on screen, for the mouse.
+  /// First row of each block on screen, on a page too low for all of them: each scrolls alone.
+  offsets: [usize; 2],
+  /// The page at the last render, borders included, and its rows on screen, for the mouse.
   rect: Rect,
   targets: Vec<(Rect, usize)>,
 }
 
 impl App {
-  /// A key while the options window is open: `↑` `↓` (`k` `j`) move the cursor around, `g` `G`
-  /// (Home, End) to the first or last row, Space, Enter and `→` (`l`) change the row to its next
-  /// value, `←` (`h`) to the previous one, Esc and `o` close the window (`App` turns `q` into
-  /// Esc); others do nothing.
+  /// A key while the options page is open: `↑` `↓` (`k` `j`) move the cursor, `g` `G` (Home, End,
+  /// PgUp, PgDn) to the first or last row, Space and Enter change the row to its next value (the
+  /// interval after the longest to the shortest), `→` `←` (`l` `h`) to the next or the previous
+  /// one (the interval stops at its ends), `v` `r` `-` `+` `p` do what they do on the main screen,
+  /// `?` opens the help, Esc and `o` go back (`App` turns `q` into Esc); others do nothing.
   pub(super) fn options_key(&mut self, code: KeyCode) {
     let Some(options) = &mut self.options else { return };
     let code = match code {
@@ -83,22 +75,29 @@ impl App {
     };
 
     let rows = rows();
-    if let Some(at) = step(code, options.at, options.page.max(1), rows.len()) {
+    if let Some(at) = step(code, options.at, rows.len(), rows.len()) {
       options.at = at;
       return;
     }
 
     let row = rows[options.at];
     match code {
-      KeyCode::Char(' ') | KeyCode::Enter | KeyCode::Right => self.change_option(row, true),
-      KeyCode::Left => self.change_option(row, false),
+      KeyCode::Char(' ') | KeyCode::Enter => self.change_option(row, None),
+      KeyCode::Right => self.change_option(row, Some(true)),
+      KeyCode::Left => self.change_option(row, Some(false)),
+      KeyCode::Char('v') => self.change_option(Row::View, None),
+      KeyCode::Char('r') => self.change_option(Row::Usage, None),
+      KeyCode::Char('+' | '=') => self.change_option(Row::Interval, Some(true)),
+      KeyCode::Char('-') => self.change_option(Row::Interval, Some(false)),
+      KeyCode::Char('p') => self.change_option(Row::Procs, None),
+      KeyCode::Char('?') => self.help = true,
       KeyCode::Esc | KeyCode::Char('o') => self.options = None,
       _ => {}
     }
   }
 
-  /// A left click on a row moves the cursor there and changes it as Space does; outside the
-  /// window it closes the window. Other mouse events do nothing.
+  /// A left click on a row moves the cursor there and changes it as Space does; outside the page,
+  /// on the metrics box, it goes back. Other mouse events do nothing.
   pub(super) fn options_mouse(&mut self, mouse: MouseEvent) {
     let Some(options) = &mut self.options else { return };
     if mouse.kind != MouseEventKind::Down(MouseButton::Left) {
@@ -108,21 +107,23 @@ impl App {
     let at = Position::new(mouse.column, mouse.row);
     if let Some(&(_, row)) = options.targets.iter().find(|(r, _)| r.contains(at)) {
       options.at = row;
-      self.change_option(rows()[row], true);
+      self.change_option(rows()[row], None);
     } else if !options.rect.contains(at) {
       self.options = None;
     }
   }
 
-  /// Changes `row` to its next value (`up`) or the previous one and saves it, as its key does: a
-  /// setting with two values switches either way, the interval steps as `-` `+` and stops at its
-  /// ends.
-  fn change_option(&mut self, row: Row, up: bool) {
+  /// Changes `row` and saves it, as its key does: a setting of two values and a column switch, the
+  /// interval steps up or down (`up`) and stops at its ends, or without `up` goes round.
+  fn change_option(&mut self, row: Row, up: Option<bool>) {
     match row {
       Row::View => self.cfg.toggle_view_type(),
       Row::Usage => self.cfg.toggle_ratio_mode(),
-      Row::Interval if up => self.cfg.inc_interval(),
-      Row::Interval => self.cfg.dec_interval(),
+      Row::Interval => match up {
+        Some(true) => self.cfg.inc_interval(),
+        Some(false) => self.cfg.dec_interval(),
+        None => self.cfg.cycle_interval(),
+      },
       // as `p`: a window too small for the list keeps it hidden whatever the setting says
       Row::Procs if self.procs_fit => self.cfg.toggle_procs(),
       Row::Procs => {}
@@ -130,86 +131,122 @@ impl App {
     }
   }
 
-  /// Row `row` of the window: a setting with its values, the one in use bold and the other faint
-  /// (`graph / gauge`), or a column with what it shows, checked and bold while it is shown. The
-  /// row of the cursor has no faint text, which reads badly in the selection bar.
-  fn option_line(&self, row: Row, selected: bool) -> Line<'static> {
-    let quiet = |s: String| if selected { text(s) } else { faint(s) };
-    let pair = |a: &'static str, b: &'static str, first: bool| {
-      let value = |s: &'static str, on: bool| if on { heading(s) } else { quiet(s.into()) };
-      vec![value(a, first), dim(" / "), value(b, !first)]
+  /// Row `row` of the page on a screen `width` cells wide: a setting's name faint and its value, or
+  /// a column checked and plain while shown, faint while hidden, with what it shows faint, or
+  /// `NO_FIT` when the list has no room for it. The row of the cursor has no faint text, which
+  /// reads badly in the selection bar.
+  fn option_line(&self, row: Row, selected: bool, width: u16) -> Line<'static> {
+    let quiet = |s: &str| if selected { text(s.to_string()) } else { faint(s.to_string()) };
+    let setting = |name: &str, value: &str| {
+      Line::from(vec![quiet(&format!("{name:<NAME_WIDTH$}")), text(value.to_string())])
     };
-    let setting = |name: &str, value: Vec<Span<'static>>| {
-      let mut spans = vec![text(format!("  {name:<0$}", NAME_WIDTH - 2))];
-      spans.extend(value);
-      Line::from(spans)
-    };
+    let pick = |first: bool, a: &'static str, b: &'static str| if first { a } else { b };
 
     let cfg = &self.cfg;
     match row {
-      Row::View => setting("view", pair("graph", "gauge", cfg.view_type == ViewType::Graph)),
+      Row::View => setting("view", pick(cfg.view_type == ViewType::Graph, "graph", "gauge")),
       Row::Usage => {
-        let scaled = cfg.ratio_mode == RatioMode::Scaled;
-        setting("usage", pair("by frequency", "busy time", scaled))
+        setting("usage", pick(cfg.ratio_mode == RatioMode::Scaled, "by frequency", "busy time"))
       }
-      Row::Interval => setting("interval", vec![heading(seconds(cfg.interval()))]),
-      Row::Procs if self.procs_fit => setting("processes", pair("shown", "hidden", cfg.show_procs)),
-      Row::Procs => setting("processes", vec![quiet("window too small".into())]),
+      Row::Interval => setting("interval", &seconds(cfg.interval())),
+      Row::Procs if !self.procs_fit => setting("processes", NO_ROOM),
+      Row::Procs => setting("processes", pick(cfg.show_procs, "shown", "hidden")),
       Row::Column(column) => {
         let shown = self.proc_view.columns.contains(&column);
-        let mark = if shown { "✓" } else { " " };
-        let name = format!("  {mark} {:<1$}", column.header(), NAME_WIDTH - 4);
+        let name = format!("{} {:<2$}", pick(shown, "✓", " "), column.header(), COLUMN_WIDTH - 2);
         match shown {
-          true => Line::from(vec![heading(name), text(column.about())]),
-          false => Line::from(quiet(name + column.about())),
+          false => Line::from(quiet(&(name + column.about()))),
+          true if self.proc_view.fits(width, column) => {
+            Line::from(vec![text(name), quiet(column.about())])
+          }
+          true => Line::from(vec![text(name), text(NO_FIT)]),
         }
       }
     }
   }
 
-  /// Draws the open window centered over `area`, with blank lines around the sections when they
-  /// fit; a lower window scrolls with the cursor. The bottom border says how to change the row of
-  /// the cursor. Keeps the window and its rows for the mouse.
-  pub(super) fn render_options(&mut self, f: &mut Frame, area: Rect) {
-    let Some(at) = self.options.as_ref().map(|o| o.at) else { return };
-    let rows = rows();
-    let lines: Vec<Line> =
-      rows.iter().enumerate().map(|(i, &row)| self.option_line(row, i == at)).collect();
-    let items = items(area.height >= cells(items(true).len() + 2));
-    let rect = area.centered(Constraint::Length(WIDTH), Constraint::Length(cells(items.len() + 2)));
-    let Some(options) = self.options.as_mut().filter(|_| !rect.is_empty()) else { return };
-
-    f.render_widget(Clear, rect);
-    let list = draw_box(f, rect, Titles::new(heading("options")));
-    let change = match rows[at] {
-      Row::Interval => hint("← →", "change"),
-      Row::Column(_) => hint("space", "show / hide"),
-      _ => hint("space", "change"),
+  /// The key hints of the page with the cursor on `row`: what Space turns it into, or the arrows on
+  /// the interval, then the way back.
+  fn options_hints(&self, row: Row) -> Vec<Vec<Span<'static>>> {
+    let pick = |first: bool, a: &'static str, b: &'static str| if first { a } else { b };
+    let cfg = &self.cfg;
+    let change = match row {
+      Row::View => Some(pick(cfg.view_type == ViewType::Graph, "gauge", "graph")),
+      Row::Usage => Some(pick(cfg.ratio_mode == RatioMode::Scaled, "busy time", "by frequency")),
+      Row::Interval => None,
+      Row::Procs if !self.procs_fit => None,
+      Row::Procs => Some(pick(cfg.show_procs, "hide", "show")),
+      Row::Column(column) => Some(pick(self.proc_view.columns.contains(&column), "hide", "show")),
     };
 
-    render_bottom_border(f, rect, vec![change, hint("esc", "close")], |_| vec![]);
+    let change = match (row, change) {
+      (Row::Interval, _) => vec![hint("← →", "change")],
+      (_, Some(value)) => vec![hint("space", value)],
+      (_, None) => vec![],
+    };
 
-    let cursor = items.iter().position(|&item| item == Item::Row(at));
-    options.page = usize::from(list.height);
-    options.offset = scroll_offset(options.offset, cursor, options.page, items.len());
-    (options.rect, options.targets) = (rect, vec![]);
-    for (y, &item) in (list.y..list.bottom()).zip(items.iter().skip(options.offset)) {
-      let line = Rect { y, height: 1, ..list };
-      match item {
-        Item::Row(i) => {
-          f.render_widget(lines[i].clone(), line);
-          if i == at {
-            f.buffer_mut().set_style(line, theme::SELECTED);
-          }
+    [vec![hint("?", "")], change, vec![hint("esc", "back")]].concat()
+  }
 
-          options.targets.push((line, i));
-        }
-        Item::Divider => draw_divider(f, rect, y, Titles::new(heading("columns"))),
-        Item::Blank => {}
-      }
+  /// Draws the options page over `page`, the place of the process list: the settings on the left
+  /// and the columns on the right under their headings, side by side and centered, the odd blank
+  /// line below; on a page too low for them each block scrolls alone with the cursor. The bottom
+  /// border says what Space does on the row and how to go back. Keeps the page and its rows for
+  /// the mouse.
+  pub(super) fn render_options(&mut self, f: &mut Frame, page: Rect) {
+    let Some(at) = self.options.as_ref().map(|o| o.at) else { return };
+    if page.is_empty() {
+      return; // a window resized to zero rows or columns
     }
 
-    draw_scrollbar(f, rect, list, items.len(), options.offset);
+    let rows = rows();
+    let lines: Vec<Line> =
+      rows.iter().enumerate().map(|(i, &row)| self.option_line(row, i == at, page.width)).collect();
+    let inner = draw_box(f, page, Titles::new(heading("options")));
+    render_bottom_border(f, page, self.options_hints(rows[at]), |_| vec![]);
+
+    // each block as wide as its longest text and a blank cell on both sides for the bar, so a
+    // change never moves a row; a heading above each
+    let (about, len) =
+      (OPTIONAL.iter().map(|c| c.about().len()).max().unwrap_or(0), OPTIONAL.len());
+    let (left, right) = (cells(NAME_WIDTH + VALUE_WIDTH + 2), cells(COLUMN_WIDTH + about + 2));
+    let gap = GAP.min(inner.width.saturating_sub(left + right + 2));
+    let x = inner.x + inner.width.saturating_sub(left + gap + right) / 2;
+    // no headings on a page too low for them and the settings
+    let head = u16::from(inner.height > cells(SETTINGS.len()));
+    let y = inner.y + inner.height.saturating_sub(cells(len) + head) / 2;
+    let blocks = [(x, left, "settings", SETTINGS.len()), (x + left + gap, right, "columns", len)];
+    let body = Rect { y: y + head, height: inner.bottom().saturating_sub(y + head), ..inner };
+
+    let Some(options) = self.options.as_mut() else { return };
+    (options.rect, options.targets) = (page, vec![]);
+    for (block, &(x, width, title, len)) in blocks.iter().enumerate() {
+      let cursor = Some(line_of(at)).filter(|&(b, _)| b == block).map(|(_, line)| line);
+      // a block without the cursor shows its first rows
+      let offset = match cursor {
+        Some(_) => scroll_offset(options.offsets[block], cursor, body.height.into(), len),
+        None => 0,
+      };
+
+      options.offsets[block] = offset;
+      let title_rect = Rect::new(x + 1, y, width.saturating_sub(2), head).intersection(inner);
+      f.render_widget(Line::from(heading(title)), title_rect);
+      if block == 1 {
+        draw_scrollbar(f, page, body, len, offset);
+      }
+
+      for (i, line) in lines.iter().enumerate().filter(|&(i, _)| line_of(i).0 == block) {
+        let Some(dy) = line_of(i).1.checked_sub(offset) else { continue };
+        let bar = Rect::new(x, body.y + cells(dy), width, 1).intersection(body);
+        let cell = bar.inner(Margin::new(1, 0));
+        f.render_widget(Line::from(cut_spans(line.spans.clone(), cell.width.into())), cell);
+        if i == at {
+          f.buffer_mut().set_style(bar, theme::SELECTED);
+        }
+
+        options.targets.push((bar, i));
+      }
+    }
   }
 }
 
@@ -221,66 +258,62 @@ mod tests {
   use ratatui::crossterm::event::{KeyCode, MouseButton, MouseEventKind};
   use ratatui::style::Modifier;
 
-  use super::WIDTH;
   use crate::config::{ProcSort, TempConfig, ViewType};
   use crate::tui::tests::{
-    PROC_Y, click, key, mouse, press, render_buffer, render_to_string, row, saving_app, test_app,
+    click, key, mouse, press, render_buffer, render_to_string, row, saving_app, test_app,
     varied_procs, with_procs, x_of,
   };
   use crate::tui::{App, Event};
 
-  /// The options window in a `width` x `height` frame of `app`: its column and top row on screen
-  /// and its rows, borders included.
-  fn window(app: &mut App, width: u16, height: u16) -> (Buffer, u16, u16, Vec<String>) {
+  /// The options page in a `width` x `height` frame of `app`: the frame and the rows of the page,
+  /// from its top border to the bottom of the frame.
+  fn page(app: &mut App, width: u16, height: u16) -> (Buffer, u16, Vec<String>) {
     let buf = render_buffer(app, width, height);
-    let top = (0..height).find(|&y| row(&buf, y).contains("╭─ options ─")).expect("no window");
-    let x = x_of(&row(&buf, top), "╭─ options");
-    let line = |y| (x..x + WIDTH).map(|x| buf[(x, y)].symbol()).collect::<String>();
-    let bottom = (top..height).find(|&y| buf[(x, y)].symbol() == "╰").unwrap();
-    let rows = (top..=bottom).map(line).collect();
-    (buf, x, top, rows)
+    let top = (0..height).find(|&y| row(&buf, y).starts_with("╭─ options ─")).expect("no page");
+    let rows = (top..height).map(|y| row(&buf, y)).collect();
+    (buf, top, rows)
   }
 
-  /// The window of the default settings with the process list shown and the cursor on the first
-  /// row.
-  const DEFAULT: [&str; 20] = [
-    "╭─ options ──────────────────────────────╮",
-    "│                                        │",
-    "│  view       graph / gauge              │",
-    "│  usage      by frequency / busy time   │",
-    "│  interval   1s                         │",
-    "│  processes  shown / hidden             │",
-    "│                                        │",
-    "├─ columns ──────────────────────────────┤",
-    "│                                        │",
-    "│    APP      app the process belongs to │",
-    "│  ✓ USER     owner of the process       │",
-    "│  ✓ TIME     CPU time since it started  │",
-    "│  ✓ CPU%     100% is one busy core      │",
-    "│  ✓ MEM      memory in use              │",
-    "│  ✓ GPU%     share of GPU time          │",
-    "│  ✓ POWER    CPU power + GPU share      │",
-    "│  ✓ DISK     disk read + write          │",
-    "│  ✓ NET      network in + out           │",
-    "│                                        │",
-    "╰───────────── space change | esc close ─╯",
+  /// The page at 80x24 with the default settings and the list shown, the cursor on `view`: in
+  /// place of the list, under the 10 rows of the metrics box.
+  const DEFAULT: [&str; 14] = [
+    "╭─ options ────────────────────────────────────────────────────────────────────╮",
+    "│                                                                              │",
+    "│       settings                         columns                               │",
+    "│       view       graph                   APP    app it belongs to            │",
+    "│       usage      by frequency          ✓ USER   owner of the process         │",
+    "│       interval   1s                    ✓ TIME   CPU time since start         │",
+    "│       processes  shown                 ✓ CPU%   100% is one busy core        │",
+    "│                                        ✓ MEM    memory in use                │",
+    "│                                        ✓ GPU%   share of GPU time            │",
+    "│                                        ✓ POWER  CPU power + GPU share        │",
+    "│                                        ✓ DISK   doesn't fit                  │",
+    "│                                        ✓ NET    doesn't fit                  │",
+    "│                                                                              │",
+    "╰───────────────────────────────────────────────── ? | space gauge | esc back ─╯",
   ];
 
   #[test]
-  fn o_opens_the_options_over_the_main_screen_and_esc_q_o_close_them() {
-    let file = TempConfig::new("o_opens_the_options_over_the_main_screen");
+  fn o_opens_the_page_in_place_of_the_list_and_esc_q_o_go_back() {
+    let file = TempConfig::new("o_opens_the_page_in_place_of_the_list");
     let mut app = with_procs(saving_app(&file), varied_procs());
     let screen = render_to_string(&mut app, 80, 24);
+    let buf = render_buffer(&mut app, 80, 24);
+    let metrics: Vec<String> = (0..10).map(|y| row(&buf, y)).collect();
+
     for close in [KeyCode::Esc, KeyCode::Char('q'), KeyCode::Char('o')] {
       assert!(app.handle_key(key('o')).is_continue());
-      assert_eq!(window(&mut app, 80, 24).3, DEFAULT);
+      let (buf, top, rows) = page(&mut app, 80, 24);
+      assert_eq!((top, rows), (10, DEFAULT.map(String::from).to_vec()));
+      let above: Vec<String> = (0..10).map(|y| row(&buf, y)).collect();
+      assert_eq!(above, metrics, "the metrics box stays whole above the page");
       assert!(press(&mut app, close).is_continue() && app.options.is_none(), "{close:?}");
       assert_eq!(render_to_string(&mut app, 80, 24), screen);
     }
 
-    // it takes every key: no sort, filter, help, Mac page or process overlay
+    // it takes every key but those of the settings and `?`: no sort, filter, Mac page or files
     assert!(app.handle_key(key('o')).is_continue() && press(&mut app, KeyCode::Down).is_continue());
-    for c in ['s', '/', '?', 'm', 'i', 'k', 'v', 'p', 'x'] {
+    for c in ['s', '/', 'm', 'i', 'd', 'x'] {
       assert!(app.handle_key(key(c)).is_continue(), "{c}");
     }
 
@@ -288,12 +321,10 @@ mod tests {
     assert!(!app.help && !app.system && app.info.is_none() && !app.kill.is_open());
     assert!(!file.path().exists(), "nothing saved");
 
-    // with the list hidden too, where it takes the mouse while it is open
-    assert!(press(&mut app, KeyCode::Esc).is_continue() && app.handle_key(key('p')).is_continue());
-    render_buffer(&mut app, 80, 24);
-    assert!(!app.wants_mouse() && app.handle_key(key('o')).is_continue());
-    assert!(window(&mut app, 80, 24).3[5].contains("processes  shown / hidden"));
-    assert!(app.wants_mouse());
+    // `?` opens the help of the page, Esc closes only the help
+    assert!(app.handle_key(key('?')).is_continue() && app.help);
+    assert!(render_to_string(&mut app, 80, 24).contains("╭─ options ─"));
+    assert!(press(&mut app, KeyCode::Esc).is_continue() && !app.help && app.options.is_some());
 
     // not on the Mac page
     assert!(press(&mut app, KeyCode::Esc).is_continue() && app.handle_key(key('m')).is_continue());
@@ -301,7 +332,27 @@ mod tests {
   }
 
   #[test]
-  fn the_cursor_wraps_around_and_g_goes_to_the_first_or_last_row() {
+  fn with_the_list_hidden_the_page_takes_the_same_place_and_esc_gives_the_screen_back() {
+    let mut app = with_procs(test_app(), varied_procs());
+    assert!(app.handle_key(key('p')).is_continue());
+    let screen = render_to_string(&mut app, 80, 24);
+    assert!(app.handle_key(key('o')).is_continue());
+    let (_, top, rows) = page(&mut app, 80, 24);
+    let mut hidden = DEFAULT.map(String::from).to_vec();
+    hidden[6] = hidden[6].replace("processes  shown ", "processes  hidden");
+    assert_eq!((top, rows), (10, hidden));
+    assert!(!app.procs_visible() && app.wants_mouse(), "no sampling, the mouse for the page");
+
+    // `processes` changes only its word: the page stays where it is until Esc
+    assert!(app.handle_key(key('p')).is_continue());
+    let (_, top, rows) = page(&mut app, 80, 24);
+    assert_eq!((top, rows), (10, DEFAULT.map(String::from).to_vec()));
+    assert!(app.handle_key(key('p')).is_continue() && press(&mut app, KeyCode::Esc).is_continue());
+    assert_eq!(render_to_string(&mut app, 80, 24), screen);
+  }
+
+  #[test]
+  fn the_cursor_wraps_around_and_its_bar_spans_the_block_of_its_row() {
     let mut app = with_procs(test_app(), varied_procs());
     assert!(app.handle_key(key('o')).is_continue());
     let at = |app: &App| app.options.as_ref().unwrap().at;
@@ -314,63 +365,83 @@ mod tests {
       (KeyCode::Char('g'), 0),
       (KeyCode::End, 12),
       (KeyCode::Home, 0),
+      (KeyCode::PageDown, 12),
+      (KeyCode::PageUp, 0),
     ];
     for (code, row) in moves {
       assert!(press(&mut app, code).is_continue());
       assert_eq!(at(&app), row, "{code:?}");
     }
 
-    // the selection bar on the row of the cursor, across the window
-    let (buf, x, top, rows) = window(&mut app, 80, 24);
-    let reversed =
-      |y: u16| (x + 1..x + WIDTH - 1).all(|x| buf[(x, y)].modifier.contains(Modifier::REVERSED));
-    assert!(rows[2].contains("view") && reversed(top + 2) && !reversed(top + 3));
+    // on `view`: 25 cells over the settings; on the hidden APP after `processes`: 32 cells over the
+    // columns, its text plain, neither faint nor bold
+    let bar = |buf: &Buffer, y: u16| {
+      let on = |x: u16| buf[(x, y)].modifier.contains(Modifier::REVERSED);
+      let xs: Vec<u16> = (0..80).filter(|&x| on(x)).collect();
+      (xs[0], xs.len())
+    };
+    let (buf, top, _) = page(&mut app, 80, 24);
+    assert_eq!(bar(&buf, top + 3), (7, 25));
+    for _ in 0..4 {
+      assert!(app.handle_key(key('j')).is_continue());
+    }
+
+    let (buf, top, rows) = page(&mut app, 80, 24);
+    assert_eq!(bar(&buf, top + 3), (40, 32));
+    let app_x = x_of(&rows[3], "APP");
+    assert_eq!(buf[(app_x, top + 3)].modifier, Modifier::REVERSED);
   }
 
   #[test]
-  fn each_setting_changes_with_space_or_the_arrows_and_is_saved() {
-    let file = TempConfig::new("each_setting_changes_with_space_or_the_arrows");
+  fn space_goes_round_the_values_and_the_arrows_stop_at_the_ends() {
+    let file = TempConfig::new("space_goes_round_the_values");
     let mut app = with_procs(saving_app(&file), varied_procs());
-    let line = |app: &mut App, i: usize| window(app, 80, 24).3[i].clone();
+    let line = |app: &mut App, i: usize| page(app, 80, 24).2[i].clone();
     assert!(app.handle_key(key('o')).is_continue());
 
-    // view: Space and Enter, the value in use bold and the other faint off the cursor
+    // view: only the value in use, plain after the faint name; the boxes above follow at once
     assert!(press(&mut app, KeyCode::Char(' ')).is_continue());
     assert_eq!(
       (app.cfg.view_type, file.saved()["view_type"].clone()),
       (ViewType::Gauge, "Gauge".into())
     );
     assert!(press(&mut app, KeyCode::Down).is_continue());
-    let (buf, x, top, rows) = window(&mut app, 80, 24);
-    let style = |word| buf[(x + x_of(&rows[2], word), top + 2)].modifier;
-    assert_eq!((style("gauge"), style("graph")), (Modifier::BOLD, Modifier::DIM));
+    let (buf, top, rows) = page(&mut app, 80, 24);
+    assert!(rows[3].contains("view       gauge ") && !rows[3].contains("graph"));
+    let style = |word| buf[(x_of(&rows[3], word), top + 3)].modifier;
+    assert_eq!((style("view"), style("gauge")), (Modifier::DIM, Modifier::empty()));
     assert!(
       press(&mut app, KeyCode::Up).is_continue() && press(&mut app, KeyCode::Enter).is_continue()
     );
     assert_eq!(file.saved()["view_type"], "Sparkline");
 
-    // usage: the arrows and `h` / `l` switch a setting of two values either way
+    // usage: the arrows and `h` / `l` switch it either way, and nothing else on the page moves
     assert!(app.handle_key(key('j')).is_continue());
+    let before = page(&mut app, 80, 24).2;
     for (code, mode) in
       [(KeyCode::Right, "Active"), (KeyCode::Char('h'), "Scaled"), (KeyCode::Left, "Active")]
     {
       assert!(press(&mut app, code).is_continue());
       assert_eq!(file.saved()["ratio_mode"], mode, "{code:?}");
     }
-    assert!(line(&mut app, 3).contains("usage      by frequency / busy time"));
 
-    // interval: the steps of `-` `+` shown in seconds, as on the bottom border; Space as `→`; it
-    // stops at its ends
+    // the hint says what Space turns it into
+    let after = page(&mut app, 80, 24).2;
+    assert_eq!(after[4], before[4].replace("by frequency", "busy time   "));
+    assert!(after[13].ends_with("─ ? | space by frequency | esc back ─╯"), "{}", after[13]);
+    assert!(after.iter().zip(&before).enumerate().all(|(i, (a, b))| i == 4 || i == 13 || a == b));
+
+    // interval: Space, Enter and a click go round the steps of `-` `+`; the arrows stop at the ends
     assert!(app.handle_key(key('j')).is_continue());
     let steps = [
-      (KeyCode::Right, 2000),
-      (KeyCode::Char('l'), 5000),
+      (KeyCode::Char(' '), 2000),
+      (KeyCode::Enter, 5000),
       (KeyCode::Char(' '), 10000),
-      (KeyCode::Left, 5000),
-      (KeyCode::Char('h'), 2000),
-      (KeyCode::Char('h'), 1000),
-      (KeyCode::Char('h'), 500),
-      (KeyCode::Char('h'), 250),
+      (KeyCode::Right, 10000),
+      (KeyCode::Char(' '), 100),
+      (KeyCode::Left, 100),
+      (KeyCode::Char('l'), 250),
+      (KeyCode::Char('h'), 100),
     ];
     for (code, msec) in steps {
       assert!(press(&mut app, code).is_continue());
@@ -381,57 +452,64 @@ mod tests {
       );
     }
 
-    assert!(line(&mut app, 4).contains("interval   0.25s"));
-    assert!(line(&mut app, 19).contains("─ ← → change | esc close ─╯"));
-    for _ in 0..10 {
-      assert!(press(&mut app, KeyCode::Left).is_continue());
-    }
+    assert!(line(&mut app, 5).contains("interval   0.1s "));
+    assert!(line(&mut app, 13).ends_with("─ ? | ← → change | esc back ─╯"));
 
-    assert!(line(&mut app, 4).contains("interval   0.1s"));
-    for _ in 0..50 {
-      assert!(press(&mut app, KeyCode::Right).is_continue());
-    }
-
-    assert!(line(&mut app, 4).contains("interval   10s"));
-
-    // processes: the list goes, the window stays
+    // processes: only the word changes on the page
     assert!(
       app.handle_key(key('j')).is_continue() && press(&mut app, KeyCode::Char(' ')).is_continue()
     );
     assert_eq!(file.saved()["show_procs"], false);
-    let (buf, ..) = window(&mut app, 80, 24);
-    assert!(!app.procs_visible() && row(&buf, 23).ends_with("? | -/+ 10s ─╯"));
+    assert!(line(&mut app, 6).contains("processes  hidden "));
+    assert!(line(&mut app, 13).ends_with("─ ? | space show | esc back ─╯"));
     assert!(press(&mut app, KeyCode::Char(' ')).is_continue());
     assert_eq!(file.saved()["show_procs"], true);
+  }
 
-    // as `p`, a window too small for the list keeps it hidden, so the row changes nothing
-    let rows = window(&mut app, 100, 12).3;
-    assert!(rows.iter().any(|row| row.contains("processes  window too small")), "{rows:#?}");
-    assert!(press(&mut app, KeyCode::Char(' ')).is_continue() && app.cfg.show_procs);
+  #[test]
+  fn the_keys_of_the_settings_work_on_the_page_as_on_the_main_screen() {
+    let file = TempConfig::new("the_keys_of_the_settings_work_on_the_page");
+    let mut app = with_procs(saving_app(&file), varied_procs());
+    assert!(app.handle_key(key('o')).is_continue());
+    for c in ['v', 'r', '+', '=', '-', 'p'] {
+      assert!(app.handle_key(key(c)).is_continue(), "{c}");
+    }
+
+    let saved = file.saved();
+    assert_eq!(
+      (saved["view_type"].clone(), saved["ratio_mode"].clone()),
+      ("Gauge".into(), "Active".into())
+    );
+    assert_eq!(
+      (saved["interval"].clone(), saved["show_procs"].clone()),
+      (2000.into(), false.into())
+    );
+    let rows = page(&mut app, 80, 24).2;
+    assert!(rows[3].contains("gauge") && rows[4].contains("busy time"));
+    assert!(rows[5].contains("2s") && rows[6].contains("hidden"));
+    assert_eq!(app.options.as_ref().unwrap().at, 0, "the cursor stays");
   }
 
   #[test]
   fn columns_show_and_hide_with_space_or_a_click_and_are_saved() {
     let file = TempConfig::new("columns_show_and_hide_with_space_or_a_click");
     let mut app = with_procs(saving_app(&file), varied_procs());
-    let header = |app: &mut App| row(&render_buffer(app, 200, 50), PROC_Y + 1);
-    assert!(!header(&mut app).contains("APP"), "off until it is shown");
-
-    // APP is the first column: shown at once, checked and bold
     assert!(app.handle_key(key('o')).is_continue());
     for _ in 0..4 {
       assert!(app.handle_key(key('j')).is_continue());
     }
 
-    assert!(window(&mut app, 80, 24).3[19].contains("─ space show / hide | esc close ─╯"));
+    // APP: checked, its name plain; at 80 columns the list has no room for it
     assert!(press(&mut app, KeyCode::Char(' ')).is_continue());
     assert!(app.proc_view.columns.contains(&ProcSort::App));
-    let (buf, x, top, rows) = window(&mut app, 80, 24);
-    assert!(rows[9].starts_with("│  ✓ APP      app"), "{}", rows[9]);
-    assert_eq!(buf[(x + 5, top + 9)].modifier, Modifier::BOLD | Modifier::REVERSED);
+    let (buf, top, rows) = page(&mut app, 80, 24);
+    assert!(rows[3].contains("✓ APP    doesn't fit "), "{}", rows[3]);
+    assert!(rows[13].ends_with("─ ? | space hide | esc back ─╯"), "{}", rows[13]);
+    let x = x_of(&rows[3], "✓ APP");
+    assert_eq!(buf[(x + 2, top + 3)].modifier, Modifier::REVERSED);
 
     // a click on a row moves the cursor there and changes it as Space does: USER goes
-    click(&mut app, x + 20, top + 10);
+    click(&mut app, x + 10, top + 4);
     assert_eq!(app.options.as_ref().unwrap().at, 5);
     assert!(!app.proc_view.columns.contains(&ProcSort::User));
     let saved = serde_json::json!(["App", "Time", "Cpu", "Mem", "Gpu", "Power", "Disk", "Net"]);
@@ -439,27 +517,55 @@ mod tests {
 
     // hiding the sorted column sorts by CPU, as it always did
     app.proc_view.sort = ProcSort::Mem;
-    let (_, x, top, _) = window(&mut app, 80, 24);
-    click(&mut app, x + 20, top + 13);
+    click(&mut app, x + 10, top + 7);
     assert_eq!(
       (app.proc_view.sort, file.saved()["proc_sort"].clone()),
       (ProcSort::Cpu, "Cpu".into())
     );
 
-    // a click on the border or a blank line does nothing, the wheel neither; outside it closes,
-    // and the list under it doesn't get it
-    for (x, y) in [(x, top + 9), (x + 20, top + 1), (x + 20, top + 7)] {
+    // a click on the border, a blank line, a heading or between the blocks does nothing, the
+    // wheel neither
+    for (x, y) in
+      [(0, top + 4), (x + 10, top + 1), (x + 4, top + 2), (x - 4, top + 4), (x + 10, top)]
+    {
       click(&mut app, x, y);
     }
 
-    app.handle_mouse(mouse(MouseEventKind::ScrollDown, x + 20, top + 12));
+    app.handle_mouse(mouse(MouseEventKind::ScrollDown, x + 10, top + 6));
     assert_eq!(
       file.saved()["proc_columns"],
       serde_json::json!(["App", "Time", "Cpu", "Gpu", "Power", "Disk", "Net"])
     );
+
+    // a click on the metrics box goes back, and the list doesn't get it
     assert!(app.options.is_some());
-    click(&mut app, 2, 20);
+    click(&mut app, 2, 5);
     assert!(app.options.is_none() && app.proc_view.selected_pid().is_none());
+  }
+
+  #[test]
+  fn a_shown_column_the_list_has_no_room_for_reads_doesnt_fit() {
+    let mut app = with_procs(test_app(), varied_procs());
+    assert!(app.handle_key(key('o')).is_continue());
+    let missing = |app: &mut App, width| {
+      let rows = page(app, width, 24).2;
+      let named = ["TIME", "DISK", "NET"].into_iter();
+      named
+        .filter(|name| rows.iter().any(|r| r.contains(&format!("✓ {name:<7}doesn't fit"))))
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(missing(&mut app, 120), [] as [&str; 0]);
+    assert_eq!(missing(&mut app, 80), ["DISK", "NET"]);
+    assert_eq!(missing(&mut app, 66), ["TIME", "DISK", "NET"]);
+
+    // without USER the list has room for TIME again; a hidden column reads what it shows
+    for _ in 0..5 {
+      assert!(app.handle_key(key('j')).is_continue());
+    }
+
+    assert!(press(&mut app, KeyCode::Char(' ')).is_continue());
+    assert_eq!(missing(&mut app, 66), ["DISK", "NET"]);
+    assert!(page(&mut app, 66, 20).2.iter().any(|r| r.contains("  USER   owner of the process")));
   }
 
   #[test]
@@ -467,53 +573,59 @@ mod tests {
     let msec = RwLock::new(1000);
     let mut app = with_procs(test_app(), varied_procs());
     assert!(app.handle_event(Event::Key(key('o')), &msec).is_continue());
-    let (_, x, top, rows) = window(&mut app, 80, 24);
-    assert!(rows[4].contains("interval"));
-    let down = mouse(MouseEventKind::Down(MouseButton::Left), x + 20, top + 4);
+    let (_, top, rows) = page(&mut app, 80, 24);
+    let down = mouse(MouseEventKind::Down(MouseButton::Left), x_of(&rows[5], "interval"), top + 5);
     assert!(app.handle_event(Event::Mouse(down), &msec).is_continue());
     assert_eq!(*msec.read().unwrap(), 2000);
   }
 
   #[test]
-  fn the_window_fits_66x20_and_80x24_and_scrolls_with_the_cursor_in_a_lower_one() {
-    // whole, with the list shown or hidden
-    for (width, height) in [(66, 20), (80, 24)] {
-      for list in [true, false] {
-        let mut app = with_procs(test_app(), varied_procs());
-        if !list {
-          assert!(app.handle_key(key('p')).is_continue());
-        }
-
-        assert!(app.handle_key(key('o')).is_continue());
-        let rows = window(&mut app, width, height).3;
-        assert_eq!(rows, DEFAULT, "{width}x{height}, list {list}");
+  fn the_page_fits_66x20_scrolls_when_lower_and_takes_the_screen_without_room_for_the_list() {
+    // 66x20: under the 8 rows of the metrics box, every row on the page, the blocks 5 cells apart
+    for list in [true, false] {
+      let mut app = with_procs(test_app(), varied_procs());
+      if !list {
+        assert!(app.handle_key(key('p')).is_continue());
       }
+
+      assert!(app.handle_key(key('o')).is_continue());
+      let (_, top, rows) = page(&mut app, 66, 20);
+      assert_eq!((top, rows.len()), (8, 12), "list {list}");
+      assert!(rows[1].starts_with("│  settings                      columns "), "{}", rows[1]);
+      assert!(rows[2].starts_with("│  view       graph                APP    app it belongs to "));
+      assert!(rows[10].starts_with("│                                ✓ NET    doesn't fit "));
+      assert!(rows[11].ends_with("─ ? | space gauge | esc back ─╯"));
     }
 
-    // without the blank lines in a window 14 rows high, then a scrollbar on the right border
+    // 80x16: the list's 8 rows, 5 under the headings; at `G` only the columns scroll, a scrollbar
+    // beside them on the right border
     let mut app = with_procs(test_app(), varied_procs());
     assert!(app.handle_key(key('o')).is_continue());
-    let rows = window(&mut app, 80, 14).3;
-    assert_eq!(rows.len(), 14);
-    assert!(
-      rows[1].contains("view") && rows[5].starts_with("├─ columns") && rows[12].contains("POWER")
-    );
-    let rows = window(&mut app, 100, 10).3;
-    assert_eq!(rows.len(), 10);
-    assert!(
-      rows[1].contains("view") && rows[1].ends_with('↑') && rows[8].ends_with('↓'),
-      "{rows:#?}"
-    );
-
-    // the last row in view at `G`, the first at `g`
+    let (_, top, rows) = page(&mut app, 80, 16);
+    assert_eq!(top, 8);
+    assert!(rows[2].contains("view") && rows[2].ends_with('↑') && rows[6].ends_with('↓'));
     assert!(app.handle_key(key('G')).is_continue());
-    let rows = window(&mut app, 100, 10).3;
-    assert!(rows[8].contains("NET") && !rows.iter().any(|row| row.contains("view")), "{rows:#?}");
+    let rows = page(&mut app, 80, 16).2;
+    assert!(rows[2].contains("view") && rows[2].contains("MEM"), "{rows:#?}");
+    assert!(rows[5].contains("processes") && rows[6].contains("NET"), "{rows:#?}");
     assert!(app.handle_key(key('g')).is_continue());
-    assert!(window(&mut app, 100, 10).3[1].contains("view"));
+    assert!(page(&mut app, 80, 16).2[2].contains("APP"));
+
+    // 80x12, no room for the list: the page takes the screen, and `processes` can't change
+    let (_, top, rows) = page(&mut app, 80, 12);
+    assert!(top == 0 && rows[5].contains("processes  no room"), "{rows:#?}");
+    for _ in 0..3 {
+      assert!(app.handle_key(key('j')).is_continue());
+    }
+
+    assert!(press(&mut app, KeyCode::Char(' ')).is_continue() && app.cfg.show_procs);
+
+    // narrower than 66: what a column shows is cut with `…` a cell from the border
+    let rows = page(&mut app, 50, 20).2;
+    assert!(rows[2].ends_with("APP    app it belo… │"), "{rows:#?}");
 
     // any window, even without rows or columns
-    for (width, height) in [(0, 0), (5, 0), (0, 5), (1, 1), (3, 2), (20, 3), (80, 1)] {
+    for (width, height) in [(0, 0), (5, 0), (0, 5), (1, 1), (3, 2), (20, 3), (80, 1), (80, 4)] {
       render_buffer(&mut app, width, height); // must not panic
     }
   }

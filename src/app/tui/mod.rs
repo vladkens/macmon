@@ -100,7 +100,7 @@ fn restore_term_once(
 }
 
 /// Turns mouse capture on or off to `want`, if it isn't already (`on`); returns the new state.
-/// Only the process list and the options window use the mouse, so capture is off without them and
+/// Only the process list and the options page use the mouse, so capture is off without them and
 /// the terminal selects text as usual.
 fn set_mouse_capture(out: &mut impl Write, on: bool, want: bool) -> io::Result<bool> {
   match (on, want) {
@@ -390,7 +390,7 @@ pub struct App {
   info: Option<Info>,
   /// The kill popup (`d`) for the selected process.
   kill: Kill,
-  /// The options window (`o`), while it is open.
+  /// The options page (`o`), while it is open.
   options: Option<Options>,
 
   /// Whether the Mac page (`m`) is on screen in place of the metrics and the process list.
@@ -474,7 +474,7 @@ impl App {
   fn handle_event(&mut self, event: Event, msec: &RwLock<u32>) -> ControlFlow<()> {
     let flow = match event {
       Event::Key(key) => self.handle_key(key),
-      // a click in the options window can change the interval
+      // a click in the options page can change the interval
       Event::Mouse(mouse) => {
         self.handle_mouse(mouse);
         ControlFlow::Continue(())
@@ -613,7 +613,7 @@ impl App {
     }
   }
 
-  /// Whether the mouse is captured: only for the process list on screen or the options window, and
+  /// Whether the mouse is captured: only for the process list on screen or the options page, and
   /// not under the help, so the terminal handles clicks there (its link, text selection).
   fn wants_mouse(&self) -> bool {
     (self.procs_visible() || self.options.is_some()) && !self.help
@@ -621,7 +621,7 @@ impl App {
 
   /// Applies a mouse event at the cells of the last frame to the process list, only while the
   /// mouse is captured (events still on the way when capture turns off are dropped). While an
-  /// overlay or the options window is open, they go to it; under the help to nothing.
+  /// overlay or the options page is open, they go to it; under the help to nothing.
   fn handle_mouse(&mut self, mouse: MouseEvent) {
     if self.help {
       return;
@@ -656,7 +656,9 @@ impl App {
 
   /// Screen layout for the current settings and metrics.
   fn layout(&self, area: Rect) -> LayoutPlan {
-    let (procs, clusters) = (self.cfg.show_procs, self.clusters.items.len());
+    // the options page takes the place of the list, shown or hidden
+    let procs = self.cfg.show_procs || self.options.is_some();
+    let clusters = self.clusters.items.len();
     compute_layout(area, procs, clusters, !self.soc.vm)
   }
 
@@ -665,31 +667,33 @@ impl App {
   fn layout_frame(&mut self, area: Rect) -> LayoutPlan {
     self.procs_fit = layout::procs_fit(area);
     let plan = self.layout(area);
-    self.set_procs_visible(plan.proc.is_some() && !self.system);
+    self.set_procs_visible(plan.proc.is_some() && self.cfg.show_procs && !self.system);
     plan
   }
 
   fn render(&mut self, f: &mut Frame) {
     let plan = self.layout_frame(f.area());
 
-    // the key hints go on the lowest box: the process box, or the metrics box without it
+    // the key hints go on the lowest box: the process box or the options page, or the metrics box
     if self.system {
       self.render_system(f, f.area());
-    } else {
+    } else if plan.proc.is_some() || self.options.is_none() {
       self.render_metrics_box(f, &plan);
     }
 
-    if let Some(r) = plan.proc.filter(|_| !self.system) {
+    if let Some(r) = plan.proc.filter(|_| !self.system && self.options.is_none()) {
       self.render_proc_box(f, r);
       self.info.iter_mut().for_each(|info| info.render(f, r, self.proc_view.paused));
       self.kill.render(f, r);
     }
 
-    self.render_options(f, f.area());
+    // in place of the list, or over the whole screen when it has no room for the list
+    self.render_options(f, plan.proc.unwrap_or(f.area()));
 
     if self.help {
       let screen = match (&self.info, self.procs_visible()) {
         (Some(_), _) => Screen::Files,
+        _ if self.options.is_some() => Screen::Options,
         _ if self.system => Screen::System,
         (None, true) => Screen::Procs,
         (None, false) => Screen::Metrics,
