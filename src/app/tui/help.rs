@@ -1,4 +1,4 @@
-//! Help overlay (`?`): the keys of the screen it opens on, then those of the screen under it.
+//! Help overlay (`?`): one help on every screen, the ways around first, then the list's keys.
 
 use std::num::NonZeroU16;
 
@@ -17,14 +17,14 @@ type Key = (&'static str, &'static str);
 // Only what can't be guessed: no arrows, Esc or `q`, and none of the keys of the options page,
 // which its border shows. The same on every screen.
 const MAIN: &[Key] = &[
-  ("p", "show / hide the processes"),
+  ("p", "show / hide the process list"),
   ("o", "options: view, interval, columns"),
   ("m", "the Mac: chip, disk, battery"),
 ];
 
 const LIST: &[Key] = &[
   ("/", "filter: node mem:>1g !user:root"),
-  ("f", "turn the saved filter off / on"),
+  ("f", "turn the kept filter off / on"),
   ("enter i", "open files and sockets"),
   ("e", "show in Finder"),
   ("c", "copy the path"),
@@ -43,7 +43,7 @@ const SUPPORT: [(&str, &str); 4] = [
 
 /// The help text: keys in `theme::key`, what they do plain, then the support line.
 fn lines() -> Vec<Line<'static>> {
-  let row = |&(k, what): &Key| Line::from(vec![theme::key(format!("{k:<8}")), text(what)]);
+  let row = |&(k, what): &Key| Line::from(vec![theme::key(format!("{k:<9}")), text(what)]);
   let mut lines: Vec<Line> = MAIN.iter().map(row).collect();
   lines.extend([Line::default(), Line::from(heading("process list"))]);
   lines.extend(LIST.iter().map(row));
@@ -69,7 +69,7 @@ fn hyperlink(buf: &mut Buffer, x: u16, y: u16, width: u16, url: &str) {
     .set_diff_option(CellDiffOption::ForcedWidth(forced));
 }
 
-/// Draws the help of `screen` in a box centered over `area`, `esc close` on its bottom border; a
+/// Draws the help in a box centered over `area`, `esc back` on its bottom border; a
 /// window too low for all of it cuts it at the bottom.
 pub(super) fn render(f: &mut Frame, area: Rect) {
   let lines = lines();
@@ -83,7 +83,7 @@ pub(super) fn render(f: &mut Frame, area: Rect) {
 
   f.render_widget(Clear, rect);
   let inner = draw_box(f, rect, Titles::new(heading("help")));
-  render_bottom_border(f, rect, vec![hint("esc", "close")], |_| vec![]);
+  render_bottom_border(f, rect, vec![hint("esc", "back")], |_| vec![]);
   let gap = u16::from(inner.height >= cells(lines.len()) + 2);
   let inner = inner.inner(Margin::new(2, gap));
   let buf = f.buffer_mut();
@@ -117,7 +117,7 @@ mod tests {
   use super::render;
   use crate::tui::theme;
 
-  /// The help of `screen` in a `width` x `height` window, a string a row.
+  /// The help in a `width` x `height` window, a string a row.
   fn rows(width: u16, height: u16) -> Vec<String> {
     let mut term = Terminal::new(TestBackend::new(width, height)).unwrap();
     term.draw(|f| render(f, f.area())).unwrap();
@@ -128,11 +128,12 @@ mod tests {
   #[test]
   fn one_help_the_ways_around_first_then_the_list_keys() {
     let help = rows(80, 30).join("\n");
-    assert!(help.contains("╭─ help ─") && help.contains("─ esc close ─╯"), "{help}");
+    assert!(help.contains("╭─ help ─") && help.contains("─ esc back ─╯"), "{help}");
     let at = |what: &str| help.find(what).unwrap_or_else(|| panic!("{what}"));
-    let order = ["p       show / hide", "o       options: view", "m       the Mac", "process list"];
     let order =
-      [&order[..], &["/       filter", "space   pause / resume", "Like macmon? "]].concat();
+      ["p        show / hide", "o        options: view", "m        the Mac", "│  process list"];
+    let order =
+      [&order[..], &["/        filter", "space    pause / resume", "Like macmon? "]].concat();
     assert!(order.windows(2).all(|w| at(w[0]) < at(w[1])), "{help}");
     for what in ["deselect", "quit", "j k", "update interval", "gauge", "processes,"] {
       assert!(!help.contains(what), "{what}");
@@ -166,7 +167,7 @@ mod tests {
     for (width, height) in [(80, 24), (66, 20)] {
       let rows = rows(width, height);
       let top = rows.iter().position(|row| row.contains("╭─ help")).unwrap();
-      let bottom = rows.iter().position(|row| row.contains("esc close")).unwrap();
+      let bottom = rows.iter().position(|row| row.contains("esc back")).unwrap();
       assert!(rows[top + 1].trim_matches([' ', '│']).is_empty(), "a blank row under the title");
       assert!(rows[bottom - 2].contains("Like macmon? "), "{}", rows[bottom - 2]);
     }

@@ -378,6 +378,11 @@ impl App {
       return vec![hint("esc", "back"), hint("?", "")];
     }
 
+    // the popup has its own keys and takes every other
+    if self.kill.is_open() {
+      return vec![];
+    }
+
     let procs = self.procs_fit.then(|| hint("p", "procs"));
     let rest = [hint("o", "options"), hint("m", "mac"), hint("-/+", seconds(self.cfg.interval()))];
     procs.into_iter().chain(rest).chain([hint("?", "")]).collect()
@@ -411,9 +416,12 @@ impl App {
     // the lowest box: the key hints right, in what the rates leave with 2 cells before and between
     let mut end = area.right().saturating_sub(2);
     if plan.proc.is_none() {
+      let hints = self.footer_hints();
       let rates: u16 = self.io_parts().into_iter().flatten().map(|x| width_u16(&padded(x))).sum();
+      // the interval and `?` stay and net gives way: their widths, ` | ` and the blank ends
+      let last: u16 = hints.iter().rev().take(2).map(|hint| spans_width(hint)).sum();
       let room = area.width.saturating_sub(4 + rates + if rates > 0 { 4 } else { 0 });
-      end = render_bottom_border(f, area, fit_hints(self.footer_hints(), room), |_| vec![]);
+      end = render_bottom_border(f, area, fit_hints(hints, room.max(last + 5)), |_| vec![]);
     }
 
     self.render_io(f, area, end);

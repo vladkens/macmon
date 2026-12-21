@@ -102,7 +102,7 @@ impl App {
       KeyCode::Char('r') => self.change_option(Row::Usage, None),
       KeyCode::Char('+' | '=') => self.change_option(Row::Interval, Some(true)),
       KeyCode::Char('-') => self.change_option(Row::Interval, Some(false)),
-      KeyCode::Char('p') => self.change_option(Row::Procs, None),
+      KeyCode::Char('p') => self.go_to_procs(),
       KeyCode::Char('m') => (self.options, self.system) = (None, true),
       KeyCode::Char('?') => self.help = true,
       KeyCode::Esc | KeyCode::Char('o') => self.options = None,
@@ -356,11 +356,20 @@ mod tests {
     assert!(!app.procs_visible() && app.wants_mouse(), "no sampling, the mouse for the page");
 
     // `processes` changes only its word: the page stays where it is until Esc
-    assert!(app.handle_key(key('p')).is_continue());
+    for _ in 0..3 {
+      assert!(app.handle_key(key('j')).is_continue());
+    }
+
+    assert!(press(&mut app, KeyCode::Char(' ')).is_continue());
     let (_, top, rows) = page(&mut app, 80, 24);
-    assert_eq!((top, rows), (10, DEFAULT.map(String::from).to_vec()));
-    assert!(app.handle_key(key('p')).is_continue() && press(&mut app, KeyCode::Esc).is_continue());
+    assert_eq!((top, &rows[..13]), (10, &DEFAULT.map(String::from)[..13]));
+    assert!(press(&mut app, KeyCode::Char(' ')).is_continue());
+    assert!(press(&mut app, KeyCode::Esc).is_continue());
     assert_eq!(render_to_string(&mut app, 80, 24), screen);
+
+    // `p` goes to the list, shown again, as from every screen
+    assert!(app.handle_key(key('o')).is_continue() && app.handle_key(key('p')).is_continue());
+    assert!(app.options.is_none() && app.cfg.show_procs);
   }
 
   #[test]
@@ -493,7 +502,7 @@ mod tests {
     let file = TempConfig::new("the_keys_of_the_settings_work_on_the_page");
     let mut app = with_procs(saving_app(&file), varied_procs());
     assert!(app.handle_key(key('o')).is_continue());
-    for c in ['v', 'r', '+', '=', '-', 'p'] {
+    for c in ['v', 'r', '+', '=', '-'] {
       assert!(app.handle_key(key(c)).is_continue(), "{c}");
     }
 
@@ -504,11 +513,11 @@ mod tests {
     );
     assert_eq!(
       (saved["interval"].clone(), saved["show_procs"].clone()),
-      (2000.into(), false.into())
+      (2000.into(), true.into())
     );
     let rows = page(&mut app, 80, 24).2;
     assert!(rows[3].contains("gauge") && rows[4].contains("busy time"));
-    assert!(rows[5].contains("2s") && rows[6].contains("hidden"));
+    assert!(rows[5].contains("2s") && rows[6].contains("shown"));
     assert_eq!(app.options.as_ref().unwrap().at, 0, "the cursor stays");
   }
 

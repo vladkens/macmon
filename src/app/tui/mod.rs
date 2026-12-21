@@ -542,11 +542,14 @@ impl App {
       return ControlFlow::Continue(());
     }
 
-    // `m` `o` `p` close the info overlay and go on to their screen, as from the list
+    // `m` `o` `p` close the info overlay and go on to their screen; `p` is the list under it
     let leaves =
       |info: &mut Info| !info.typing && matches!(key.code, KeyCode::Char('m' | 'o' | 'p'));
     if self.info.as_mut().is_some_and(leaves) {
       self.info = None;
+      if key.code == KeyCode::Char('p') {
+        return ControlFlow::Continue(());
+      }
     }
 
     if let Some(mut info) = self.info.take() {
@@ -578,12 +581,7 @@ impl App {
       KeyCode::Char('o') if self.system => {
         (self.system, self.options) = (false, Some(Options::default()))
       }
-      KeyCode::Char('p') if self.system => {
-        self.system = false;
-        if !self.cfg.show_procs && self.procs_fit {
-          self.cfg.toggle_procs();
-        }
-      }
+      KeyCode::Char('p') if self.system => self.go_to_procs(),
       KeyCode::Char('r' | 'v' | '+' | '=' | '-') if self.system => {}
       KeyCode::Char('o') => self.options = Some(Options::default()),
       KeyCode::Char('r') => self.cfg.toggle_ratio_mode(),
@@ -600,6 +598,15 @@ impl App {
     }
 
     ControlFlow::Continue(())
+  }
+
+  /// `p` from another screen: back to the list, shown again when it was hidden and the window has
+  /// room for it.
+  fn go_to_procs(&mut self) {
+    (self.system, self.options) = (false, None);
+    if !self.cfg.show_procs && self.procs_fit {
+      self.cfg.toggle_procs();
+    }
   }
 
   /// Whether `q` is Esc rather than quit: the help, the options, an overlay or a popup is open,
@@ -707,7 +714,9 @@ impl App {
     self.render_options(f, plan.proc.unwrap_or(f.area()));
 
     if self.help {
-      help::render(f, f.area());
+      // the bottom row keeps the key hints of the screen
+      let area = f.area();
+      help::render(f, Rect { height: area.height.saturating_sub(1), ..area });
     }
   }
 
@@ -1219,7 +1228,7 @@ mod tests {
     for close in [KeyCode::Char('q'), KeyCode::Esc, KeyCode::Char('?')] {
       assert!(app.handle_key(key('?')).is_continue());
       let help = render_to_string(&mut app, 200, 50);
-      assert!(help.contains("╭─ help ─") && help.contains("o       options"));
+      assert!(help.contains("╭─ help ─") && help.contains("o        options"));
       assert!(press(&mut app, close).is_continue() && !app.help, "{close:?}");
       assert_eq!(render_to_string(&mut app, 200, 50), screen);
     }
@@ -1234,8 +1243,8 @@ mod tests {
     // without the list the same help, `p` to show it first
     assert!(app.handle_key(key('p')).is_continue() && app.handle_key(key('?')).is_continue());
     let help = render_to_string(&mut app, 200, 50);
-    assert!(help.contains("╭─ help ─") && help.contains("p       show / hide the processes"));
-    assert!(help.contains("/       filter"));
+    assert!(help.contains("╭─ help ─") && help.contains("p        show / hide the process list"));
+    assert!(help.contains("/        filter"));
   }
 
   #[test]
@@ -1252,7 +1261,8 @@ mod tests {
     assert!(app.handle_key(key('m')).is_continue() && app.handle_key(key('p')).is_continue());
     assert!(!app.system && app.cfg.show_procs);
 
-    // the files of a process close for them, but take them as text while typed into
+    // the files of a process close for them, `p` back to the list under them; while typed into
+    // they are text
     for c in ['m', 'o', 'p'] {
       let (mut app, _fake) = info_app();
       assert!(app.handle_key(key('i')).is_continue() && app.handle_key(key(c)).is_continue());
@@ -1260,7 +1270,7 @@ mod tests {
       let went = match c {
         'm' => app.system,
         'o' => app.options.is_some(),
-        _ => !app.cfg.show_procs,
+        _ => app.cfg.show_procs,
       };
 
       assert!(app.info.is_none() && went, "{c}");
