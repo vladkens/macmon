@@ -29,52 +29,32 @@ pub(super) enum Screen {
   Options,
 }
 
+// Only what can't be guessed: no arrows, Esc or `q`, and none of the keys of the settings,
+// which the options show
 const PROCS: &[Key] = &[
   ("/", "filter: node mem:>1g !user:root"),
   ("f", "turn the saved filter off / on"),
-  ("j k g G", "down, up, the first row, the last"),
-  ("enter i", "open files and sockets"),
+  ("enter", "open files and sockets"),
   ("e", "show in Finder"),
   ("c", "copy the path"),
   ("d", "kill"),
-  ("space", "pause / resume the list"),
   ("s S", "sort by the next column, reverse"),
-  ("esc", "deselect, then clear the filter"),
+  ("space", "pause / resume the list"),
 ];
 
-const METRICS: &[Key] = &[
-  ("p", "show / hide the processes"),
-  ("m", "the Mac: chip, disk, battery"),
-  ("o", "options"),
-  ("v", "graph / gauge"),
-  ("r", "usage by frequency or busy time"),
-  ("- +", "update interval"),
-];
-
-const EVERY: &[Key] = &[("q", "quit, or esc while there is something to close")];
+const METRICS: &[Key] = &[("o", "options"), ("m", "the Mac: chip, disk, battery")];
 
 const FILES: &[Key] = &[
   ("/", "filter"),
   ("f", "turn the saved filter off / on"),
   ("e", "show in Finder"),
-  ("c", "copy"),
+  ("c", "copy the path"),
   ("space", "pause / resume the lists"),
-  ("j k g G", "down, up, the first row, the last"),
 ];
 
-const BACK: &[Key] = &[("esc i", "back to the processes")];
+const MAC: &[Key] = &[("m", "back to the metrics")];
 
-const MAC: &[Key] = &[("esc m", "back to the metrics")];
-
-const OPTIONS: &[Key] = &[
-  ("j k g G", "down, up, the first row, the last"),
-  ("tab", "between the settings and the columns"),
-  ("← →", "the previous or the next value"),
-  ("space", "the next value, show / hide a column"),
-  ("v r p", "as on the metrics"),
-  ("- +", "update interval"),
-  ("esc o", "back"),
-];
+const OPTIONS: &[Key] = &[("← →", "change the value"), ("tab", "settings / columns")];
 
 /// Last line of the help, centered after a blank one: `SUPPORT_TEXT` links to `SUPPORT_URL`.
 const SUPPORT_PREFIX: &str = "Like macmon? Support it: ";
@@ -94,10 +74,10 @@ impl Screen {
   /// Keys of this screen first, then of the one under it, a blank line after each group.
   fn keys(self) -> &'static [&'static [&'static [Key]]] {
     match self {
-      Self::Metrics => &[&[METRICS, EVERY]],
-      Self::Procs => &[&[PROCS], &[METRICS, EVERY]],
+      Self::Metrics => &[&[METRICS]],
+      Self::Procs => &[&[PROCS], &[METRICS]],
       Self::System => &[&[MAC]],
-      Self::Files => &[&[FILES], &[BACK]],
+      Self::Files => &[&[FILES]],
       Self::Options => &[&[OPTIONS]],
     }
   }
@@ -186,18 +166,22 @@ mod tests {
     let text = |screen| rows(screen, 80, 30).join("\n");
     let procs = text(Screen::Procs);
     assert!(procs.contains("╭─ processes ─") && procs.contains("─ esc close ─╯"), "{procs}");
-    let (filter, quit) =
-      (procs.find("/       filter").unwrap(), procs.find("q       quit").unwrap());
-    assert!(filter < quit);
+    let (filter, options) =
+      (procs.find("/       filter").unwrap(), procs.find("o       options").unwrap());
+    assert!(filter < options);
 
     let metrics = text(Screen::Metrics);
-    assert!(metrics.contains("╭─ macmon ─") && metrics.contains("q       quit"));
+    assert!(metrics.contains("╭─ macmon ─") && metrics.contains("m       the Mac"));
     assert!(metrics.contains("o       options") && !metrics.contains("filter"));
-    assert!(!procs.contains("columns"));
+
+    // nothing that can be guessed or that the options show
+    for what in ["deselect", "quit", "j k", "interval", "gauge", "columns"] {
+      assert!(!procs.contains(what), "{what}");
+    }
 
     let files = text(Screen::Files);
-    assert!(files.contains("╭─ open files ─") && files.contains("esc i   back to the processes"));
-    assert!(!files.contains("p       show / hide"));
+    assert!(files.contains("╭─ open files ─") && files.contains("c       copy the path"));
+    assert!(!files.contains("options"));
   }
 
   #[test]
@@ -216,11 +200,10 @@ mod tests {
     };
     let (key, plain) = ((theme::KEY, Modifier::empty()), (theme::TEXT, Modifier::empty()));
 
-    assert_eq!(style("quit", "q"), [key]);
-    assert_eq!(style("update interval", "- +"), [key; 3]);
-    assert_eq!(style("deselect", "esc"), [key; 3]);
-    assert_eq!(style("the first row", "j k g G"), [key; 7]);
-    assert_eq!(style("update interval", "update"), [plain; 6]);
+    assert_eq!(style("kill", "d"), [key]);
+    assert_eq!(style("sort by", "s S"), [key; 3]);
+    assert_eq!(style("open files", "enter"), [key; 5]);
+    assert_eq!(style("sort by", "sort"), [plain; 4]);
   }
 
   #[test]

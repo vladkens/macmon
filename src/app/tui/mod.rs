@@ -1210,7 +1210,7 @@ mod tests {
     for close in [KeyCode::Char('q'), KeyCode::Esc, KeyCode::Char('?')] {
       assert!(app.handle_key(key('?')).is_continue());
       let help = render_to_string(&mut app, 200, 50);
-      assert!(help.contains("╭─ processes ─") && help.contains("show / hide the processes"));
+      assert!(help.contains("╭─ processes ─") && help.contains("o       options"));
       assert!(press(&mut app, close).is_continue() && !app.help, "{close:?}");
       assert_eq!(render_to_string(&mut app, 200, 50), screen);
     }
@@ -1332,7 +1332,7 @@ mod tests {
 
     assert!(!file.path().exists(), "nothing saved");
     assert!(app.handle_key(key('?')).is_continue());
-    assert!(render_to_string(&mut app, 120, 40).contains("esc m   back to the metrics"));
+    assert!(render_to_string(&mut app, 120, 40).contains("m       back to the metrics"));
 
     // `q` closes the help, then goes back, as Esc, `m` and Tab do
     assert!(app.handle_key(key('q')).is_continue() && app.handle_key(key('q')).is_continue());
