@@ -35,6 +35,7 @@ use ratatui::prelude::*;
 use store::{CpuClusters, FanStore, FreqSample, FreqStore, MemoryStore, PowerStore, TempStore};
 
 use crate::config::{Config, TUI_MIN_MS};
+use crate::nettop::NetTop;
 use crate::procs::{ProcInfo, ProcSampler};
 
 type WithError<T> = Result<T, Box<dyn std::error::Error>>;
@@ -266,8 +267,10 @@ fn run_sampler_thread(tx: mpsc::Sender<Event>, msec: Arc<RwLock<u32>>, shown: Ar
       let mut interval = *msec.read().unwrap();
       let mut last_tick = Instant::now();
       let mut tick = last_tick + Duration::from_millis(100);
-      // the showing, its sampler and the start of its last sample
+      // the showing, its sampler and the start of its last sample, and the nettop of the showing
+      // for the network rates
       let mut procs: Option<(u64, ProcSampler, Instant)> = None;
+      let mut net: Option<NetTop> = None;
       // GPU energy (J) and time (s) of the metrics since the last process sample, for its GPU
       // power, and when the last metrics were taken: their window ends there
       let (mut gpu_joules, mut gpu_secs, mut metrics_at) = (0.0, 0.0, Instant::now());
@@ -278,7 +281,7 @@ fn run_sampler_thread(tx: mpsc::Sender<Event>, msec: Arc<RwLock<u32>>, shown: Ar
         if now_showing != showing {
           match now_showing {
             // the panel was hidden: stop sampling processes
-            None => procs = None,
+            None => (procs, net) = (None, None),
             // the panel was shown (or hidden and shown again): the metrics up to now, so the GPU
             // power of the first list covers its own window; a new sampler and its baseline,
             // which has no rates yet, and the first list `PROCS_MIN_GAP` later
@@ -294,6 +297,7 @@ fn run_sampler_thread(tx: mpsc::Sender<Event>, msec: Arc<RwLock<u32>>, shown: Ar
               let (started, mut sampler) = (Instant::now(), ProcSampler::new());
               sampler.sample(0.0);
               procs = Some((showing, sampler, started));
+              net = NetTop::start();
               (gpu_joules, gpu_secs) = (0.0, 0.0);
               tick = started + PROCS_MIN_GAP;
             }
@@ -323,7 +327,10 @@ fn run_sampler_thread(tx: mpsc::Sender<Event>, msec: Arc<RwLock<u32>>, shown: Ar
             *last = tick;
             let gpu_w = (gpu_joules / gpu_secs.max(f64::MIN_POSITIVE)) as f32;
             (gpu_joules, gpu_secs) = (0.0, 0.0);
-            Some((*showing, sampler.sample(gpu_w)))
+
+            let mut list = sampler.sample(gpu_w);
+            net.iter().for_each(|net| net.fill(&mut list));
+            Some((*showing, list))
           }
           _ => None,
         };
