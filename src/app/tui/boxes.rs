@@ -349,9 +349,9 @@ impl App {
     Span::styled(format!("{:.decimals$}%", load * 100.0), gradient(load))
   }
 
-  /// Key hints for the bottom border of the lowest box: the keys of what isn't on screen, `? |
-  /// options | Mac | p hide` under the list and only `? | processes` without it, where the rates
-  /// share the border; `? | esc back` on the Mac page, `enter keep | esc cancel` while typing.
+  /// Key hints for the bottom border of the lowest box: `? | -/+ 1s | processes | options | Mac`
+  /// (`processes` while the window has room for the list), `? | esc back` on the Mac page, or
+  /// `enter keep | esc cancel` while a filter is typed.
   pub(super) fn footer_hints(&self) -> Vec<Vec<Span<'static>>> {
     if self.proc_view.typing() {
       return vec![hint("enter", "keep"), hint("esc", "cancel")];
@@ -361,12 +361,10 @@ impl App {
       return vec![hint("?", ""), hint("esc", "back")];
     }
 
-    if self.procs_visible() {
-      return vec![hint("?", ""), hint("o", "options"), hint("m", "Mac"), hint("p", "hide")];
-    }
-
     let procs = self.procs_fit.then(|| hint("p", "processes"));
-    [hint("?", "")].into_iter().chain(procs).collect()
+    let interval = hint("-/+", seconds(self.cfg.interval()));
+    let hints = [hint("?", ""), interval].into_iter().chain(procs);
+    hints.chain([hint("o", "options"), hint("m", "Mac")]).collect()
   }
 
   /// Metrics box: chip and version in the title, the metric boxes inside and the key hints on the
@@ -394,7 +392,11 @@ impl App {
       }
     }
 
-    let hints = if plan.proc.is_none() { self.footer_hints() } else { vec![] };
+    // beside the rates the hints after the interval drop first, so both rates keep their room
+    let mut hints = if plan.proc.is_none() { self.footer_hints() } else { vec![] };
+    let io: u16 = self.io_parts().into_iter().flatten().map(|part| spans_width(&part) + 2).sum();
+    let widths: Vec<u16> = hints.iter().map(|hint| spans_width(hint)).collect();
+    hints.truncate(fit_joined(area.width.saturating_sub(6 + io), &widths).max(2));
     let end = render_bottom_border(f, area, hints, |_| vec![]);
     self.render_io(f, area, end);
   }

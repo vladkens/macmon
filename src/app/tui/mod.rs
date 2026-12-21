@@ -1165,8 +1165,9 @@ mod tests {
       let cells: String = (gauge.left()..gauge.right()).map(|x| buf[(x, y)].symbol()).collect();
       assert_eq!(cells, line, "row {y}");
     }
-    // the key hints name what isn't on screen
-    assert!(row(&buf, 49).ends_with(" ? | options | Mac | p hide ─╯"), "{}", row(&buf, 49));
+    // the key hints show the interval in seconds
+    let hints = " ? | -/+ 2s | processes | options | Mac ─╯";
+    assert!(row(&buf, 49).ends_with(hints), "{}", row(&buf, 49));
 
     assert!(app.handle_key(key('v')).is_continue());
     assert_eq!(app.cfg.view_type, ViewType::Graph);
@@ -1391,12 +1392,10 @@ mod tests {
 
     // from the left when the hints share the border, closer when tight
     assert!(app.handle_key(key('p')).is_continue());
-    let hints = " ? | processes ─╯";
-    assert_eq!(
-      border(&mut app, 80, 24),
-      format!("╰─{disk}{}{net}{}{hints}", dashes(8), dashes(10))
-    );
-    assert_eq!(border(&mut app, 66, 20), format!("╰─{disk}{}{net}─{hints}", dashes(3)));
+    // narrower, the hints after the interval give way to the rates
+    let hints = " ? | -/+ 1s | processes ─╯";
+    assert_eq!(border(&mut app, 80, 24), format!("╰─{disk}{}{net}─{hints}", dashes(8)));
+    assert_eq!(border(&mut app, 66, 20), format!("╰─{disk}{}{net}─ ? | -/+ 1s ─╯", dashes(6)));
     assert!(app.handle_key(key('p')).is_continue());
 
     // 1000–1023 K is 1.0M, 1000–1023 M is 1.0G and 13.5G is 14G, so a rate stays in 4 cells
