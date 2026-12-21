@@ -43,6 +43,9 @@ pub enum ProcSort {
   Name,
   App,
   User,
+  /// Disk and network rates; released versions read them as bad values.
+  Disk,
+  Net,
 }
 
 /// Settings saved in `~/.config/macmon.json`. Unknown fields (`color` and `per_core_view` of

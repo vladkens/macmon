@@ -243,7 +243,7 @@ mod tests {
 
   /// The window of the default settings with the process list shown and the cursor on the first
   /// row.
-  const DEFAULT: [&str; 18] = [
+  const DEFAULT: [&str; 20] = [
     "╭─ options ──────────────────────────────╮",
     "│                                        │",
     "│  view       graph / gauge              │",
@@ -260,6 +260,8 @@ mod tests {
     "│  ✓ MEM      memory in use              │",
     "│  ✓ GPU%     share of GPU time          │",
     "│  ✓ POWER    CPU power + GPU share      │",
+    "│  ✓ DISK     disk read + write          │",
+    "│  ✓ NET      network in + out           │",
     "│                                        │",
     "╰───────────── space change | esc close ─╯",
   ];
@@ -304,13 +306,13 @@ mod tests {
     assert!(app.handle_key(key('o')).is_continue());
     let at = |app: &App| app.options.as_ref().unwrap().at;
     let moves = [
-      (KeyCode::Up, 10),
+      (KeyCode::Up, 12),
       (KeyCode::Down, 0),
-      (KeyCode::Char('k'), 10),
+      (KeyCode::Char('k'), 12),
       (KeyCode::Char('j'), 0),
-      (KeyCode::Char('G'), 10),
+      (KeyCode::Char('G'), 12),
       (KeyCode::Char('g'), 0),
-      (KeyCode::End, 10),
+      (KeyCode::End, 12),
       (KeyCode::Home, 0),
     ];
     for (code, row) in moves {
@@ -380,7 +382,7 @@ mod tests {
     }
 
     assert!(line(&mut app, 4).contains("interval   0.25s"));
-    assert!(line(&mut app, 17).contains("─ ← → change | esc close ─╯"));
+    assert!(line(&mut app, 19).contains("─ ← → change | esc close ─╯"));
     for _ in 0..10 {
       assert!(press(&mut app, KeyCode::Left).is_continue());
     }
@@ -421,9 +423,9 @@ mod tests {
       assert!(app.handle_key(key('j')).is_continue());
     }
 
-    assert!(window(&mut app, 80, 24).3[17].contains("─ space show / hide | esc close ─╯"));
+    assert!(window(&mut app, 80, 24).3[19].contains("─ space show / hide | esc close ─╯"));
     assert!(press(&mut app, KeyCode::Char(' ')).is_continue());
-    assert!(header(&mut app).contains(" APP "));
+    assert!(app.proc_view.columns.contains(&ProcSort::App));
     let (buf, x, top, rows) = window(&mut app, 80, 24);
     assert!(rows[9].starts_with("│  ✓ APP      app"), "{}", rows[9]);
     assert_eq!(buf[(x + 5, top + 9)].modifier, Modifier::BOLD | Modifier::REVERSED);
@@ -431,8 +433,8 @@ mod tests {
     // a click on a row moves the cursor there and changes it as Space does: USER goes
     click(&mut app, x + 20, top + 10);
     assert_eq!(app.options.as_ref().unwrap().at, 5);
-    assert!(!header(&mut app).contains("USER"));
-    let saved = serde_json::json!(["App", "Time", "Cpu", "Mem", "Gpu", "Power"]);
+    assert!(!app.proc_view.columns.contains(&ProcSort::User));
+    let saved = serde_json::json!(["App", "Time", "Cpu", "Mem", "Gpu", "Power", "Disk", "Net"]);
     assert_eq!(file.saved()["proc_columns"], saved);
 
     // hiding the sorted column sorts by CPU, as it always did
@@ -453,7 +455,7 @@ mod tests {
     app.handle_mouse(mouse(MouseEventKind::ScrollDown, x + 20, top + 12));
     assert_eq!(
       file.saved()["proc_columns"],
-      serde_json::json!(["App", "Time", "Cpu", "Gpu", "Power"])
+      serde_json::json!(["App", "Time", "Cpu", "Gpu", "Power", "Disk", "Net"])
     );
     assert!(app.options.is_some());
     click(&mut app, 2, 20);
@@ -506,7 +508,7 @@ mod tests {
     // the last row in view at `G`, the first at `g`
     assert!(app.handle_key(key('G')).is_continue());
     let rows = window(&mut app, 100, 10).3;
-    assert!(rows[8].contains("POWER") && !rows.iter().any(|row| row.contains("view")), "{rows:#?}");
+    assert!(rows[8].contains("NET") && !rows.iter().any(|row| row.contains("view")), "{rows:#?}");
     assert!(app.handle_key(key('g')).is_continue());
     assert!(window(&mut app, 100, 10).3[1].contains("view"));
 

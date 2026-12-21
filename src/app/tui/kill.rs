@@ -376,6 +376,8 @@ pub(super) mod tests {
       cpu_power_w: None,
       gpu_power_w: 0.0,
       gpu_pct: 0.0,
+      disk_bps: None,
+      net_bps: None,
       started: Some((pid as u64, 0)),
     }
   }

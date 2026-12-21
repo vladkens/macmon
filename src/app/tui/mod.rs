@@ -317,6 +317,7 @@ fn run_sampler_thread(tx: mpsc::Sender<Event>, msec: Arc<RwLock<u32>>, shown: Ar
         gpu_joules += metrics.gpu_power as f64 * secs;
         gpu_secs += secs;
         metrics_at = now;
+
         let list = match &mut procs {
           Some((showing, sampler, last)) if procs_due(*last, tick) => {
             *last = tick;
@@ -875,6 +876,8 @@ mod tests {
       cpu_power_w: Some(0.5),
       gpu_power_w: 0.0,
       gpu_pct: 3.0,
+      disk_bps: Some(0),
+      net_bps: Some(0),
       started: None,
     };
     vec![proc(1, "launchd"), proc(631, "WindowServer"), proc(2301, "Safari")]
@@ -884,13 +887,18 @@ mod tests {
   const WINDOW_SERVER: &str =
     "/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/Resources/WindowServer";
 
-  /// Processes with different values, one of them (root's launchd) without a power reading and a
-  /// start time; the others started at the second of their pid, as in `FakeSys`.
+  /// Processes with different values, one of them (root's launchd) without a power or disk reading
+  /// and a start time; the others started at the second of their pid, as in `FakeSys`.
   pub(super) fn varied_procs() -> Vec<ProcInfo> {
     let path = |name: &str| match name {
       "launchd" => "/sbin/launchd".to_string(),
       "WindowServer" => WINDOW_SERVER.to_string(),
       _ => format!("/Applications/{name}.app/Contents/MacOS/{name}"),
+    };
+    let rates = |name: &str| match name {
+      "launchd" => (0, 12 << 10),
+      "WindowServer" => (0, 0),
+      _ => (150 << 20, 3 << 20),
     };
     let proc = |pid: i32, name: &str, cpu, secs: u64, mem_mb: u64, power_w, gpu_pct| ProcInfo {
       pid,
@@ -907,6 +915,8 @@ mod tests {
       cpu_power_w: power_w,
       gpu_power_w: 0.0,
       gpu_pct,
+      disk_bps: (pid >= 100).then_some(rates(name).0),
+      net_bps: Some(rates(name).1),
       started: (pid >= 100).then_some((pid as u64, 0)),
     };
     vec![
@@ -1024,6 +1034,8 @@ mod tests {
         cpu_power_w: power,
         gpu_power_w: 0.0,
         gpu_pct: gpu,
+        disk_bps: None,
+        net_bps: None,
         started: Some((pid as u64, 0)),
       };
     put_procs(
@@ -1763,7 +1775,7 @@ mod tests {
     // POWER reads `-` for every process, without the note on own processes
     for y in [2, 3, 4] {
       let words = proc_row(&buf, y).split_whitespace().map(str::to_string).collect::<Vec<_>>();
-      assert_eq!(words[words.len() - 2], "-", "{words:?}");
+      assert_eq!(words[words.len() - 4], "-", "{words:?}");
     }
     assert!(!row(&buf, 49).contains("POWER"), "{}", row(&buf, 49));
   }
@@ -1920,6 +1932,43 @@ mod tests {
   }
 
   #[test]
+  fn disk_and_net_show_at_120_columns_and_at_80_only_sorted() {
+    // the header and the rows of the process table in a `width` x `height` window
+    let table = |sort, width, height| {
+      let mut cfg = Config::default();
+      cfg.proc_sort = sort;
+      let mut app = with_procs(App::from_parts(test_soc(), cfg), varied_procs());
+      let buf = render_buffer(&mut app, width, height);
+      let rows: Vec<String> = (0..height).map(|y| row(&buf, y)).collect();
+      let header = rows.iter().position(|row| row.contains(" PID NAME ")).unwrap();
+      rows[header..header + 4].to_vec()
+    };
+
+    let wide = table(ProcSort::Cpu, 120, 30);
+    assert!(wide[0].ends_with(" POWER   DISK    NET │"), "{}", wide[0]);
+    assert!(wide[2].ends_with(" 0.80W 150M/s   3M/s │"), "{}", wide[2]);
+    let launchd = &wide[3];
+    assert!(launchd.contains(" launchd ") && launchd.ends_with("-      -  12K/s │"), "{launchd}");
+
+    // too narrow for both: NAME keeps 16 cells, unless the table is sorted by one of them
+    let narrow = table(ProcSort::Cpu, 80, 24);
+    assert!(
+      narrow[0].ends_with(" GPU%   POWER │") && narrow[0].contains(" TIME "),
+      "{}",
+      narrow[0]
+    );
+    let by_net = table(ProcSort::Net, 80, 24);
+    assert!(by_net[0].ends_with(" POWER  NET ↓ │") && !by_net[0].contains("DISK"), "{}", by_net[0]);
+    let pids: Vec<_> =
+      by_net[1..].iter().map(|row| row.split_whitespace().nth(1).unwrap()).collect();
+    assert_eq!(pids, ["2301", "1", "631"]);
+    let by_disk = table(ProcSort::Disk, 80, 24);
+    assert!(by_disk[0].ends_with(" POWER DISK ↓ │"), "{}", by_disk[0]);
+    // launchd, without a reading, last
+    assert!(by_disk[3].contains(" launchd "), "{}", by_disk[3]);
+  }
+
+  #[test]
   fn proc_table_renders_rows() {
     let mut app = app_with_procs(varied_procs());
     let buf = render_buffer(&mut app, 200, 50);
@@ -1930,24 +1979,26 @@ mod tests {
     assert!(title.starts_with("╭─ proc 3 ─ / filter ───"), "{title}");
     let header = proc_row(&buf, 1);
     assert!(header.starts_with("│   PID NAME "), "{header}");
-    assert!(header.ends_with(" TIME CPU% ↓    MEM   GPU%   POWER │"), "{header}");
+    assert!(header.ends_with(" TIME CPU% ↓    MEM   GPU%   POWER   DISK    NET │"), "{header}");
 
-    // sorted by CPU, descending; numbers right-aligned, a dash for a missing power reading
+    // sorted by CPU, descending; numbers right-aligned, a dash for a missing reading
     let words = |y| proc_row(&buf, y).split_whitespace().map(str::to_string).collect::<Vec<_>>();
-    assert_eq!(
-      words(2),
-      ["│", "631", "WindowServer", "vlad", "2d05h", "25.0", "300M", "40.0", "1.50W", "│"]
-    );
-    let safari = ["│", "2301", "Safari", "vlad", "12:34.00", "12.0", "1.5G", "5.0", "0.80W", "│"];
-    assert_eq!(words(3), safari);
-    let launchd = ["│", "1", "launchd", "root", "3:25:07", "0.0", "20M", "0.0", "-", "│"];
-    assert_eq!(words(4), launchd);
+    let window_server = ["631", "WindowServer", "vlad", "2d05h", "25.0", "300M", "40.0", "1.50W"];
+    assert_eq!(words(2)[1..9], window_server);
+    let safari = ["2301", "Safari", "vlad", "12:34.00", "12.0", "1.5G", "5.0", "0.80W", "150M/s"];
+    assert_eq!(words(3)[1..11], [&safari[..], &["3M/s"]].concat());
+    let launchd = ["│", "1", "launchd", "root", "3:25:07", "0.0", "20M", "0.0", "-", "-", "12K/s"];
+    assert_eq!(words(4), [&launchd[..], &["│"]].concat());
     let window_server = proc_row(&buf, 2);
-    assert!(window_server.ends_with("   2d05h   25.0   300M   40.0   1.50W │"), "{window_server}");
+    let end = "   2d05h   25.0   300M   40.0   1.50W   0K/s   0K/s │";
+    assert!(window_server.ends_with(end), "{window_server}");
 
-    // load values on the gradient
+    // load values on the gradient, rates by how busy they are
     let cpu = x_of(&proc_row(&buf, 2), "25.0");
     assert_eq!(buf[(cpu, PROC_Y + 2)].fg, gradient(0.25));
+    let rate = |y, text| buf[(x_of(&proc_row(&buf, y), text), PROC_Y + y)].fg;
+    let colors = [rate(3, "150M/s"), rate(3, "3M/s"), rate(2, "0K/s"), rate(4, "12K/s")];
+    assert_eq!(colors, [Color::Yellow, theme::TEXT, theme::DIM, theme::DIM]);
   }
 
   #[test]
@@ -1970,8 +2021,8 @@ mod tests {
     assert!(proc_row(&before, 2).contains("Readwise Reader"));
     assert!(proc_row(&before, 2).contains("com.apple.WebKit.WebContent"));
 
-    // From CPU, seven `s` presses reach APP. Its default order is ascending by app name.
-    for _ in 0..7 {
+    // From CPU, nine `s` presses reach APP. Its default order is ascending by app name.
+    for _ in 0..9 {
       assert!(app.handle_key(key('s')).is_continue());
     }
     let after = render_buffer(&mut app, 200, 50);
@@ -2037,9 +2088,11 @@ mod tests {
     let words = |y| proc_row(&buf, y).split_whitespace().map(str::to_string).collect::<Vec<_>>();
 
     // sorted by CPU like the processes; `a`: Safari and launchd, whose missing power reading
-    // makes the sum a lower bound
-    assert_eq!(words(2), ["│", "×1", "w", "2d05h", "25.0", "300M", "40.0", "1.50W", "│"]);
-    assert_eq!(words(3), ["│", "×2", "a", "3:37:41", "12.0", "1.5G", "5.0", "≥0.80W", "│"]);
+    // makes the sum a lower bound; DISK and NET sum the known rates
+    let window_server = ["2d05h", "25.0", "300M", "40.0", "1.50W", "0K/s", "0K/s", "│"];
+    assert_eq!(words(2), [&["│", "×1", "w"][..], &window_server].concat());
+    let a = ["3:37:41", "12.0", "1.5G", "5.0", "≥0.80W", "150M/s", "3M/s", "│"];
+    assert_eq!(words(3), [&["│", "×2", "a"][..], &a].concat());
     assert!(proc_row(&buf, 4).starts_with("│ ────"), "{}", proc_row(&buf, 4));
     assert_eq!(words(5)[1..3], ["631", "WindowServer"]);
     let total = x_of(&proc_row(&buf, 3), "×2");
@@ -2265,7 +2318,7 @@ mod tests {
     let buf = render_buffer(&mut app, 200, 50);
     let exited = proc_row(&buf, 2);
     assert!(exited.contains("WindowServer") && !exited.contains("(exited)"), "{exited}");
-    assert_eq!(exited.split_whitespace().filter(|s| *s == "-").count(), 5);
+    assert_eq!(exited.split_whitespace().filter(|s| *s == "-").count(), 7);
     assert!(!screen_text(&buf).contains("new worker"));
 
     let pid = &buf[(2, PROC_Y + 2)];

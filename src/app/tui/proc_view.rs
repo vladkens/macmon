@@ -45,7 +45,7 @@ const GROUPS_MIN_ROWS: u16 = 3;
 
 /// Columns of the process table in display order: one per sort key, so each header sorts by its
 /// own column.
-const COLUMNS: [ProcSort; 9] = [
+const COLUMNS: [ProcSort; 11] = [
   ProcSort::Pid,
   ProcSort::Name,
   ProcSort::App,
@@ -55,11 +55,15 @@ const COLUMNS: [ProcSort; 9] = [
   ProcSort::Mem,
   ProcSort::Gpu,
   ProcSort::Power,
+  ProcSort::Disk,
+  ProcSort::Net,
 ];
 
 /// Columns dropped (in this order) when the table is too narrow, each while NAME would get fewer
 /// cells than the given width; PID, NAME and the sorted column always stay.
-const DROP_ORDER: [(ProcSort, u16); 7] = [
+const DROP_ORDER: [(ProcSort, u16); 9] = [
+  (ProcSort::Net, NAME_USER_WIDTH),
+  (ProcSort::Disk, NAME_USER_WIDTH),
   (ProcSort::App, NAME_USER_WIDTH),
   (ProcSort::Time, NAME_USER_WIDTH),
   (ProcSort::User, NAME_USER_WIDTH),
@@ -85,6 +89,8 @@ impl ProcSort {
       Self::Mem => "MEM",
       Self::Power => "POWER",
       Self::Gpu => "GPU%",
+      Self::Disk => "DISK",
+      Self::Net => "NET",
     }
   }
 
@@ -101,6 +107,7 @@ impl ProcSort {
       Self::Mem => 6,
       Self::Power => 7,
       Self::Gpu => 6,
+      Self::Disk | Self::Net => 6,
     }
   }
 
@@ -115,6 +122,8 @@ impl ProcSort {
       Self::Mem => "memory in use",
       Self::Power => "CPU power + GPU share",
       Self::Gpu => "share of GPU time",
+      Self::Disk => "disk read + write",
+      Self::Net => "network in + out",
     }
   }
 
@@ -129,13 +138,15 @@ impl ProcSort {
   }
 
   /// Next column in the `s` cycle: the load columns as on screen, then TIME and the text columns:
-  /// CPU → MEM → GPU → POWER → TIME → PID → NAME → APP → USER → CPU.
+  /// CPU → MEM → GPU → POWER → DISK → NET → TIME → PID → NAME → APP → USER → CPU.
   fn next(self) -> Self {
     match self {
       Self::Cpu => Self::Mem,
       Self::Mem => Self::Gpu,
       Self::Gpu => Self::Power,
-      Self::Power => Self::Time,
+      Self::Power => Self::Disk,
+      Self::Disk => Self::Net,
+      Self::Net => Self::Time,
       Self::Time => Self::Pid,
       Self::Pid => Self::Name,
       Self::Name => Self::App,
@@ -251,15 +262,19 @@ fn compare(a: &ProcInfo, b: &ProcInfo, sort: ProcSort) -> Ordering {
       lower(a.app.as_deref().unwrap_or("")).cmp(lower(b.app.as_deref().unwrap_or("")))
     }
     ProcSort::User => lower(&a.user).cmp(lower(&b.user)),
+    ProcSort::Disk => a.disk_bps.cmp(&b.disk_bps),
+    ProcSort::Net => a.net_bps.cmp(&b.net_bps),
   }
 }
 
-/// Sorts by `sort` in the given direction. Processes without a power reading go last when sorted
-/// by power, ties are ordered by pid.
+/// Sorts by `sort` in the given direction. Processes without a reading go last when sorted by
+/// power, disk or network, ties are ordered by pid.
 fn sort_procs(procs: &mut [ProcInfo], sort: ProcSort, desc: bool) {
   let missing = |p: &ProcInfo| match sort {
     ProcSort::Power => p.power_w().is_none(),
     ProcSort::App => p.app.is_none(),
+    ProcSort::Disk => p.disk_bps.is_none(),
+    ProcSort::Net => p.net_bps.is_none(),
     _ => false,
   };
   procs.sort_by(|a, b| {
@@ -270,9 +285,15 @@ fn sort_procs(procs: &mut [ProcInfo], sort: ProcSort, desc: bool) {
 }
 
 /// Sorts group totals like the processes: PID by the process count, NAME by the term. Groups
-/// without a power reading go last when sorted by power; USER and ties keep the filter's order.
+/// without a reading go last when sorted by power, disk or network; USER and ties keep the
+/// filter's order.
 fn sort_groups(groups: &mut [Group], sort: ProcSort, desc: bool) {
-  let missing = |g: &Group| sort == ProcSort::Power && g.power_w.is_none();
+  let missing = |g: &Group| match sort {
+    ProcSort::Power => g.power_w.is_none(),
+    ProcSort::Disk => g.disk_bps.is_none(),
+    ProcSort::Net => g.net_bps.is_none(),
+    _ => false,
+  };
   groups.sort_by(|a, b| {
     let ord = match sort {
       ProcSort::Cpu => a.cpu_pct.total_cmp(&b.cpu_pct),
@@ -284,6 +305,8 @@ fn sort_groups(groups: &mut [Group], sort: ProcSort, desc: bool) {
       ProcSort::Name => a.term.cmp(&b.term),
       ProcSort::App => Ordering::Equal,
       ProcSort::User => Ordering::Equal,
+      ProcSort::Disk => a.disk_bps.cmp(&b.disk_bps),
+      ProcSort::Net => a.net_bps.cmp(&b.net_bps),
     };
     let ord = if desc { ord.reverse() } else { ord };
     missing(a).cmp(&missing(b)).then(ord)
@@ -334,6 +357,9 @@ pub(super) struct Group {
   /// Some processes have no power reading, so the sum is a lower bound.
   power_partial: bool,
   gpu_pct: f32,
+  /// Sums of the known readings, as power.
+  disk_bps: Option<u64>,
+  net_bps: Option<u64>,
 }
 
 impl Group {
@@ -345,6 +371,12 @@ impl Group {
       group.cpu_time_ns += proc.cpu_time_ns;
       group.mem_bytes += proc.mem_bytes;
       group.gpu_pct += proc.gpu_pct;
+      for (sum, rate) in [(&mut group.disk_bps, proc.disk_bps), (&mut group.net_bps, proc.net_bps)]
+      {
+        if let Some(rate) = rate {
+          *sum.get_or_insert(0) += rate;
+        }
+      }
       match proc.power_w() {
         Some(watts) => *group.power_w.get_or_insert(0.0) += watts,
         None => group.power_partial = true,
@@ -1258,11 +1290,14 @@ impl App {
       ProcSort::Mem => self.mem_cell(proc.mem_bytes),
       ProcSort::Power => power_cell(proc.power_w(), false),
       ProcSort::Gpu => pct_cell(proc.gpu_pct),
+      ProcSort::Disk => rate_cell(proc.disk_bps, DISK_STEPS),
+      ProcSort::Net => rate_cell(proc.net_bps, NET_STEPS),
     }
   }
 
   /// Text of one cell of a group row: the process count in PID (`×12`), the term in NAME, the
-  /// totals in the load columns; POWER starts with `≥` when some processes have no reading.
+  /// totals in the load columns; POWER starts with `≥` when some processes have no reading (DISK
+  /// has no room for it).
   fn group_cell(&self, column: ProcSort, group: &Group) -> Span<'static> {
     match column {
       ProcSort::Pid => text(format!("×{}", group.count)),
@@ -1274,6 +1309,8 @@ impl App {
       ProcSort::Mem => self.mem_cell(group.mem_bytes),
       ProcSort::Power => power_cell(group.power_w, group.power_partial),
       ProcSort::Gpu => pct_cell(group.gpu_pct),
+      ProcSort::Disk => rate_cell(group.disk_bps, DISK_STEPS),
+      ProcSort::Net => rate_cell(group.net_bps, NET_STEPS),
     }
   }
 
@@ -1297,6 +1334,11 @@ fn pct_cell(pct: f32) -> Span<'static> {
 /// CPU time; zero is dim.
 fn time_cell(ns: u64) -> Span<'static> {
   if ns == 0 { dim(format_time(ns)) } else { text(format_time(ns)) }
+}
+
+/// A disk or network rate; a dim `-` without a reading.
+fn rate_cell(bytes: Option<u64>, steps: [u64; 3]) -> Span<'static> {
+  bytes.map_or_else(|| dim("-"), |bytes| rate(bytes, steps))
 }
 
 /// Power in watts, `≥` before a lower bound; a dim `-` without a reading.
@@ -1392,6 +1434,8 @@ mod tests {
       cpu_power_w: power,
       gpu_power_w: 0.0,
       gpu_pct: gpu,
+      disk_bps: Some(0),
+      net_bps: Some(0),
       started: None,
     }
   }
@@ -1655,13 +1699,13 @@ mod tests {
   fn hidden_columns_leave_the_table_the_sort_and_the_s_cycle() {
     use ProcSort::*;
     let mut view = view();
-    assert_eq!(view.columns, [User, Time, Cpu, Mem, Gpu, Power], "no APP by default");
+    assert_eq!(view.columns, [User, Time, Cpu, Mem, Gpu, Power, Disk, Net], "no APP by default");
 
     // shown and hidden in table order, whatever the order of the changes
     for (column, shown) in [
-      (App, &[App, User, Time, Cpu, Mem, Gpu, Power][..]),
-      (User, &[App, Time, Cpu, Mem, Gpu, Power]),
-      (Power, &[App, Time, Cpu, Mem, Gpu]),
+      (App, &[App, User, Time, Cpu, Mem, Gpu, Power, Disk, Net][..]),
+      (User, &[App, Time, Cpu, Mem, Gpu, Power, Disk, Net]),
+      (Power, &[App, Time, Cpu, Mem, Gpu, Disk, Net]),
     ] {
       view.toggle_column(column);
       assert_eq!(view.columns, shown, "{column:?}");
@@ -1676,18 +1720,18 @@ mod tests {
       assert_eq!(((view.sort, view.sort_desc), pids(&view)[0]), (sort, first), "{column:?}");
     }
 
-    assert_eq!(view.columns, [App, Time, Gpu]);
+    assert_eq!(view.columns, [App, Time, Gpu, Disk, Net]);
 
     // `s` goes over the columns left on screen
     let columns = fit_columns(150, view.sort, &view.columns);
     view.targets.headers = column_areas(Rect::new(2, 1, 150, 1), &columns);
     let mut sorts = vec![];
-    for _ in 0..5 {
+    for _ in 0..7 {
       assert!(press(&mut view, KeyCode::Char('s')));
       sorts.push(view.sort);
     }
 
-    assert_eq!(sorts, [Name, App, Gpu, Time, Pid]);
+    assert_eq!(sorts, [Name, App, Gpu, Disk, Net, Time, Pid]);
 
     // a saved sort column that isn't among the saved or default ones is on screen: it is shown
     for (sort, saved, shown) in
@@ -1706,7 +1750,7 @@ mod tests {
     // PIDs and text from the start
     let mut view = view();
     let mut sorts = vec![];
-    for _ in 0..9 {
+    for _ in 0..11 {
       assert!(press(&mut view, KeyCode::Char('s')));
       sorts.push((view.sort, view.sort_desc));
     }
@@ -1714,6 +1758,8 @@ mod tests {
       (Mem, true),
       (Gpu, true),
       (Power, true),
+      (Disk, true),
+      (Net, true),
       (Time, true),
       (Pid, false),
       (Name, false),
@@ -1730,7 +1776,7 @@ mod tests {
     assert!(view.handle_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::SHIFT)));
     assert_eq!((view.sort, view.sort_desc), (Cpu, true));
 
-    // [PID, NAME, CPU%, MEM, GPU%] on screen: USER, TIME and POWER are left out
+    // [PID, NAME, CPU%, MEM, GPU%] on screen: USER, TIME, POWER, DISK and NET are left out
     view.targets.headers = column_areas(Rect::new(2, 1, 36, 1), &fit_columns(36, Cpu, OPTIONAL));
     let mut sorts = vec![];
     for _ in 0..5 {
@@ -2278,7 +2324,7 @@ mod tests {
     // NAME takes the room the others leave
     let all = [
       (Pid, 5),
-      (Name, 128),
+      (Name, 114),
       (App, 16),
       (User, 10),
       (Time, 8),
@@ -2286,11 +2332,28 @@ mod tests {
       (Mem, 6),
       (Gpu, 6),
       (Power, 7),
+      (Disk, 6),
+      (Net, 6),
     ];
     assert_eq!(fit_columns(200, Pid, OPTIONAL), all);
-    // APP goes first: all but it in an 80 cells window (76 inside the box)
-    assert_eq!(names(88, Pid), all.map(|(c, _)| c));
+
+    // NET, DISK, then APP go first: all of the default ones in a 120 cells window (116 inside the
+    // box), all but DISK and NET in an 80 cells one (76 inside)
+    let all = all.map(|(c, _)| c);
+    assert_eq!(names(102, Pid), all);
+    assert_eq!(names(101, Pid), all[..10]);
+    assert_eq!(names(95, Pid), all[..10]);
+    assert_eq!(names(94, Pid), all[..9]);
+    assert_eq!(names(88, Pid), all[..9]);
     assert_eq!(names(87, Pid), [Pid, Name, User, Time, Cpu, Mem, Gpu, Power]);
+
+    let default = |width| fit_columns(width, Cpu, &ProcView::default().columns);
+    assert_eq!(
+      default(116).iter().map(|(c, _)| *c).collect::<Vec<_>>(),
+      [&all[..2], &all[3..]].concat()
+    );
+    assert_eq!(default(116)[1], (Name, 47));
+    assert_eq!(default(76), fit_columns(76, Pid, OPTIONAL));
     assert_eq!(fit_columns(76, Pid, OPTIONAL)[1], (Name, 21));
 
     // TIME, then USER go before NAME gets fewer than 16 cells, the others (from the right) before
@@ -2310,6 +2373,9 @@ mod tests {
     assert_eq!(names(14, Mem), [Pid, Name, Mem]);
     assert_eq!(names(30, Time), [Pid, Name, Time, Cpu]);
     assert_eq!(names(31, App), [Pid, Name, App]);
+    assert_eq!(names(30, Net), [Pid, Name, Cpu, Net]);
+    assert_eq!(names(76, Net), [Pid, Name, User, Cpu, Mem, Gpu, Power, Net]);
+    assert_eq!(names(76, Disk), [Pid, Name, User, Cpu, Mem, Gpu, Power, Disk]);
 
     // only the chosen columns, and the sorted one though it is hidden
     assert_eq!(chosen(200, Pid, &[User, Cpu]), [Pid, Name, User, Cpu]);
