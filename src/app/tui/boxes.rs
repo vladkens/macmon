@@ -252,16 +252,17 @@ fn padded(spans: Vec<Span<'static>>) -> Line<'static> {
   Line::from(line)
 }
 
-/// `hints` that fit in `room` cells joined by ` | `: those before the last drop from the end, the
-/// first and the last stay.
+/// `hints` that fit in `room` cells joined by ` | `: the one before the last two drops until they
+/// fit, so the last two (the interval or the way back, then `?`) and the first stay longest.
 pub(super) fn fit_hints(mut hints: Vec<Vec<Span<'static>>>, room: u16) -> Vec<Vec<Span<'static>>> {
-  while hints.len() > 2 {
+  let paused = usize::from(hints.first() == Some(&vec![theme::paused()]));
+  while hints.len() > paused + 1 {
     let widths: Vec<u16> = hints.iter().map(|hint| spans_width(hint)).collect();
     if fit_joined(room, &widths) == hints.len() {
       break;
     }
 
-    hints.remove(hints.len() - 2);
+    hints.remove(hints.len().saturating_sub(3).max(paused));
   }
 
   hints
@@ -317,6 +318,7 @@ pub(super) fn render_bottom_border(
   let y = area.bottom() - 1;
   let mut free = area.width.saturating_sub(4);
 
+  let hints = fit_hints(hints, free);
   let widths: Vec<u16> = hints.iter().map(|hint| spans_width(hint)).collect();
   let shown = fit_joined(free, &widths);
   if shown > 0 {
@@ -373,18 +375,12 @@ impl App {
     }
 
     if self.system {
-      return vec![hint("?", ""), hint("esc", "back")];
+      return vec![hint("esc", "back"), hint("?", "")];
     }
 
-    let interval = hint("-/+", seconds(self.cfg.interval()));
-    vec![
-      hint("?", ""),
-      hint("q", "quit"),
-      hint("p", "processes"),
-      hint("o", "options"),
-      hint("m", "mac"),
-      interval,
-    ]
+    let procs = self.procs_fit.then(|| hint("p", "procs"));
+    let rest = [hint("o", "options"), hint("m", "mac"), hint("-/+", seconds(self.cfg.interval()))];
+    procs.into_iter().chain(rest).chain([hint("?", "")]).collect()
   }
 
   /// Metrics box: chip and version in the title, the metric boxes inside and the key hints on the
@@ -412,15 +408,22 @@ impl App {
       }
     }
 
-    // the key hints go with the list: the rates have the border to themselves
-    self.render_io(f, area);
+    // the lowest box: the key hints right, in what the rates leave with 2 cells before and between
+    let mut end = area.right().saturating_sub(2);
+    if plan.proc.is_none() {
+      let rates: u16 = self.io_parts().into_iter().flatten().map(|x| width_u16(&padded(x))).sum();
+      let room = area.width.saturating_sub(4 + rates + if rates > 0 { 4 } else { 0 });
+      end = render_bottom_border(f, area, fit_hints(self.footer_hints(), room), |_| vec![]);
+    }
+
+    self.render_io(f, area, end);
   }
 
-  /// Draws the disk and network rates centered over the bottom border of the metrics box `area`,
-  /// `IO_GAP` border cells apart, closer when tight; net is left out when even one cell doesn't
-  /// fit.
-  fn render_io(&self, f: &mut Frame, area: Rect) {
-    let room = area.width.saturating_sub(4);
+  /// Draws the disk and network rates centered over the bottom border of the metrics box `area`
+  /// left of `end`, `IO_GAP` border cells apart, closer when tight; net is left out when even one
+  /// cell doesn't fit.
+  fn render_io(&self, f: &mut Frame, area: Rect, end: u16) {
+    let room = end.saturating_sub(area.x + 2);
     let mut lines: Vec<_> = self.io_parts().into_iter().flatten().map(padded).collect();
     let parts = |lines: &[Line]| lines.iter().map(width_u16).sum::<u16>();
     if lines.len() > 1 && parts(&lines) + 1 > room {
@@ -432,7 +435,7 @@ impl App {
       return;
     }
 
-    let gap = if lines.len() > 1 { IO_GAP.min(room - width) } else { 0 };
+    let gap = if lines.len() > 1 { IO_GAP.min((room - width) / 2) } else { 0 };
     let mut x = area.x + 2 + (room - width - gap) / 2;
     for line in lines {
       let width = width_u16(&line);
@@ -724,7 +727,7 @@ mod tests {
   #[test]
   fn bottom_border_hints_come_first_then_the_text() {
     let draw = |width| {
-      let hints = vec![hint("?", "help"), hint("q", "quit")];
+      let hints = vec![hint("q", "quit"), hint("?", "help")];
       let power = |_: usize| vec![text("Power 6.60W"), dim(" (6.60, 6.60)")];
       let mut term = Terminal::new(TestBackend::new(width, 1)).unwrap();
       term
@@ -740,7 +743,7 @@ mod tests {
       (0..width).map(|x| buf[(x, 0)].symbol()).collect::<String>().replace(' ', "_")
     };
     let blank = |cells: usize| "_".repeat(cells);
-    let help = "_?_help_|_quit_";
+    let help = "_quit_|_?_help_";
 
     // the hints right-aligned, the text left, a border cell next to the corners
     assert_eq!(border(60), format!("___Power_6.60W_(6.60,_6.60)_{}{help}__", blank(15)));
@@ -749,16 +752,17 @@ mod tests {
     let buf = draw(60);
     let at = |x: u16| (buf[(x, 0)].fg, buf[(x, 0)].modifier);
     let cells_with = |style| (43..58).filter(|&x| at(x) == style).collect::<Vec<_>>();
-    assert_eq!(cells_with((theme::KEY, Modifier::empty())), [44, 53]);
-    assert_eq!(cells_with((theme::TEXT, Modifier::DIM)), [45, 46, 47, 48, 49, 54, 55, 56]);
-    assert_eq!(cells_with((theme::DIM, Modifier::empty())), [50, 51, 52]);
+    assert_eq!(cells_with((theme::KEY, Modifier::empty())), [44, 51]);
+    assert_eq!(cells_with((theme::TEXT, Modifier::DIM)), [45, 46, 47, 52, 53, 54, 55, 56]);
+    assert_eq!(cells_with((theme::DIM, Modifier::empty())), [48, 49, 50]);
     assert_eq!(theme::DIM, Color::DarkGray);
     assert!(buf.content.iter().all(|cell| Modifier::DIM.contains(cell.modifier)));
+
     // the text is cut with `…` in the room the hints leave, and left out with fewer than 8 cells
     assert_eq!(border(40), format!("___Power_6.60W_(6.60…__{help}__"));
     assert_eq!(border(30), format!("___Power_6…__{help}__"));
     assert_eq!(border(29), format!("{}{help}__", blank(12)));
-    // hints drop from the end, the first one stays as long as it fits
+    // hints drop from the start, the last one stays as long as it fits
     assert_eq!(border(19), format!("__{help}__"));
     assert_eq!(border(18), format!("{}_?_help___", blank(8)));
     assert_eq!(border(12), "___?_help___");

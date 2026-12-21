@@ -15,7 +15,7 @@ use ratatui::text::{Line, Span};
 
 use super::App;
 use super::boxes::{
-  Titles, draw_box, draw_scrollbar, fit_hints, hint, join, render_bottom_border, title_text_room,
+  Titles, draw_box, draw_scrollbar, hint, join, render_bottom_border, title_text_room,
 };
 use super::kill::ProcSys;
 use super::store::ratio;
@@ -1188,7 +1188,6 @@ impl App {
       hints.insert(0, vec![theme::paused()]);
     }
 
-    let hints = fit_hints(hints, area.width.saturating_sub(4));
     render_bottom_border(f, area, hints, |_| view.border_text());
   }
 

@@ -319,16 +319,17 @@ impl Info {
     if self.typing { Titles::new(filter).right(hints) } else { Titles::new(filter) }
   }
 
-  /// Draws the overlay over the process box `area`: `<name> <pid>` and `copy | finder` on top, the
+  /// Draws the overlay over the process box `area`: `<name> <pid>` and `finder | copy` on top, the
   /// counts line and the filter divider when there is room, the rows (paths cut by components) or
-  /// why there are none, and `?` on the bottom border (no hints while typing).
+  /// why there are none, and `esc back | ?` on the bottom border (no hints while typing).
   pub(super) fn render(&mut self, f: &mut Frame, area: Rect, paused: bool) {
     f.render_widget(Clear, area);
     let name = vec![heading(self.proc.name.clone()), text(format!(" {}", self.proc.pid))];
     let titles = Titles::new(name);
     let rows = self.rows();
-    let actions = || join([hint("c", "copy"), hint("e", "finder")]);
+    let actions = || join([hint("e", "finder"), hint("c", "copy")]);
     let titles = if self.typing || rows.is_empty() { titles } else { titles.right(actions()) };
+
     let mut list = draw_box(f, area, titles);
     if self.files.is_ok() && list.height >= COUNTS_MIN_HEIGHT {
       f.render_widget(self.counts(&rows, usize::from(list.width)), list);
@@ -366,7 +367,7 @@ impl Info {
 
     // Filter keys stay on the divider while typing; paused remains visible on the bottom.
     if area.height >= 2 {
-      let mut hints = if self.typing { vec![] } else { vec![hint("?", "")] };
+      let mut hints = if self.typing { vec![] } else { vec![hint("esc", "back"), hint("?", "")] };
       if paused {
         hints.insert(0, vec![theme::paused()]);
       }
@@ -616,7 +617,7 @@ mod tests {
       (false, "tcp, unix", ROWS[4].into())
     );
     let shown = rows(&render(&mut info, 80, 8));
-    assert!(shown[0].ends_with("─── copy | finder ─╮"), "{}", shown[0]);
+    assert!(shown[0].ends_with("─── finder | copy ─╮"), "{}", shown[0]);
     assert_eq!(shown[1], format!("├─ / tcp, unix {}┤", "─".repeat(64)));
   }
 
@@ -663,7 +664,7 @@ mod tests {
       modifiers: KeyModifiers::NONE,
     };
     info.handle_mouse(wheel);
-    assert_eq!(rows(&render(&mut info, 80, 8))[7], format!("╰{} ? ─╯", "─".repeat(74)));
+    assert_eq!(rows(&render(&mut info, 80, 8))[7], format!("╰{} esc back | ? ─╯", "─".repeat(63)));
 
     // a click too
     assert!(press(&mut info, &fake, KeyCode::Char('c')));
@@ -759,12 +760,12 @@ mod tests {
       let buf = render(&mut info, 40, 12);
       let shown = rows(&buf);
 
-      // no `copy | finder`, no counts line, the divider, then the text
+      // no `finder | copy`, no counts line, the divider, then the text
       assert_eq!(shown[0], format!("╭─ WindowServer 631 {}╮", "─".repeat(19)));
       assert_eq!(shown[1], format!("├─ / filter {}┤", "─".repeat(27)));
       assert_eq!(shown[2], format!("│{text:38}│"));
       assert_eq!((buf[(2, 2)].fg, buf[(2, 2)].modifier), (theme::TEXT, Modifier::DIM), "{text}");
-      assert_eq!(shown[11], format!("╰{} ? ─╯", "─".repeat(34)));
+      assert_eq!(shown[11], format!("╰{} esc back | ? ─╯", "─".repeat(23)));
 
       // nothing to select or reveal
       for code in [KeyCode::Down, KeyCode::End, KeyCode::Char('e')] {
@@ -779,7 +780,7 @@ mod tests {
     info.refresh(&fake);
     assert_eq!(rows(&render(&mut info, 40, 5))[2], format!("│{:38}│", " Already exited"));
 
-    // a filter that matches nothing: no `copy | finder` either, back with a row
+    // a filter that matches nothing: no `finder | copy` either, back with a row
     let (mut info, fake) = self::info(Ok(files()));
     let title = |info: &mut Info| rows(&render(info, 40, 5)).swap_remove(0);
     assert!(press(&mut info, &fake, KeyCode::Char('/')));
@@ -787,7 +788,7 @@ mod tests {
     assert!(press(&mut info, &fake, KeyCode::Enter));
     assert_eq!(title(&mut info), format!("╭─ WindowServer 631 {}╮", "─".repeat(19)));
     assert!(press(&mut info, &fake, KeyCode::Esc));
-    assert!(title(&mut info).ends_with(" copy | finder ─╮"));
+    assert!(title(&mut info).ends_with(" finder | copy ─╮"));
   }
 
   #[test]
@@ -795,7 +796,7 @@ mod tests {
     let (mut info, _fake) = chrome();
     let buf = render(&mut info, 100, 16);
     let overlay = [
-      "╭─ Google Chrome Helper (Renderer) 631 ──────────────────────────────────────────── copy | finder ─╮",
+      "╭─ Google Chrome Helper (Renderer) 631 ──────────────────────────────────────────── finder | copy ─╮",
       "│ 16 fds  5 files  3 dev  1 tcp  2 unix  4 pipes  1 kqueues                                        │",
       "├─ / filter ───────────────────────────────────────────────────────────────────────────────────────┤",
       "│ exe       /Applications/Google Chrome.app/…/Contents/MacOS/Google Chrome Helper (Renderer)       │",
@@ -810,7 +811,7 @@ mod tests {
       "│                                                                                                  │",
       "│                                                                                                  │",
       "│                                                                                                  │",
-      "╰────────────────────────────────────────────────────────────────────────────────────────────── ? ─╯",
+      "╰─────────────────────────────────────────────────────────────────────────────────── esc back | ? ─╯",
     ];
     assert_eq!(rows(&buf), overlay);
     // `×N` faint like the type and the mode, the paths plain, the exe selected
@@ -933,14 +934,14 @@ mod tests {
     assert!(press(&mut info, &fake, KeyCode::Down));
     let buf = render(&mut info, 60, 8);
     let overlay = [
-      "╭─ WindowServer 631 ─────────────────────── copy | finder ─╮",
+      "╭─ WindowServer 631 ─────────────────────── finder | copy ─╮",
       "├─ / filter ───────────────────────────────────────────────┤",
       "│ exe       /System/Library/…/Resources/WindowServer       ↑",
       "│ cwd       ~/Code/macmon                                  ┃",
       "│ file  r-  ~/Library/…/000003.log                         ┃",
       "│ tcp       ….0.0.1:52344 → 140.82.112.4:443 (established) │",
       "│ tcp       [::1]:8080 (listen)                            ↓",
-      "╰────────────────────────────────────────────────────── ? ─╯",
+      "╰─────────────────────────────────────────── esc back | ? ─╯",
     ];
     let shown = rows(&buf);
     assert_eq!(shown, overlay);

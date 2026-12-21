@@ -19,7 +19,6 @@ use std::sync::{Arc, Condvar, Mutex, RwLock, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use help::Screen;
 use info::Info;
 use kill::Kill;
 use layout::{LayoutPlan, compute_layout};
@@ -543,6 +542,13 @@ impl App {
       return ControlFlow::Continue(());
     }
 
+    // `m` `o` `p` close the info overlay and go on to their screen, as from the list
+    let leaves =
+      |info: &mut Info| !info.typing && matches!(key.code, KeyCode::Char('m' | 'o' | 'p'));
+    if self.info.as_mut().is_some_and(leaves) {
+      self.info = None;
+    }
+
     if let Some(mut info) = self.info.take() {
       // the help opens over it, unless `?` is typed into its filter; the overlay sees the key
       // too (it clears `copied`)
@@ -567,8 +573,18 @@ impl App {
       KeyCode::Esc if self.system => self.system = false,
       KeyCode::Char('?') => self.help = true,
       KeyCode::Char('m') | KeyCode::Tab | KeyCode::BackTab => self.system = !self.system,
-      // the settings of the metrics
-      KeyCode::Char('o' | 'r' | 'p' | 'v' | '+' | '=' | '-') if self.system => {}
+      // from the Mac page `o` goes to the options and `p` to the list; the settings of the metrics
+      // wait for them
+      KeyCode::Char('o') if self.system => {
+        (self.system, self.options) = (false, Some(Options::default()))
+      }
+      KeyCode::Char('p') if self.system => {
+        self.system = false;
+        if !self.cfg.show_procs && self.procs_fit {
+          self.cfg.toggle_procs();
+        }
+      }
+      KeyCode::Char('r' | 'v' | '+' | '=' | '-') if self.system => {}
       KeyCode::Char('o') => self.options = Some(Options::default()),
       KeyCode::Char('r') => self.cfg.toggle_ratio_mode(),
       KeyCode::Char('+') => self.cfg.inc_interval(),
@@ -691,15 +707,7 @@ impl App {
     self.render_options(f, plan.proc.unwrap_or(f.area()));
 
     if self.help {
-      let screen = match (&self.info, self.procs_visible()) {
-        (Some(_), _) => Screen::Files,
-        _ if self.options.is_some() => Screen::Options,
-        _ if self.system => Screen::System,
-        (None, true) => Screen::Procs,
-        (None, false) => Screen::Metrics,
-      };
-
-      help::render(f, f.area(), screen);
+      help::render(f, f.area());
     }
   }
 
@@ -1166,7 +1174,7 @@ mod tests {
       assert_eq!(cells, line, "row {y}");
     }
     // the key hints show the interval in seconds
-    let hints = " ? | quit | processes | options | mac | -/+ 2s ─╯";
+    let hints = " procs | options | mac | -/+ 2s | ? ─╯";
     assert!(row(&buf, 49).ends_with(hints), "{}", row(&buf, 49));
 
     assert!(app.handle_key(key('v')).is_continue());
@@ -1211,7 +1219,7 @@ mod tests {
     for close in [KeyCode::Char('q'), KeyCode::Esc, KeyCode::Char('?')] {
       assert!(app.handle_key(key('?')).is_continue());
       let help = render_to_string(&mut app, 200, 50);
-      assert!(help.contains("╭─ processes ─") && help.contains("o       options"));
+      assert!(help.contains("╭─ help ─") && help.contains("o       options"));
       assert!(press(&mut app, close).is_continue() && !app.help, "{close:?}");
       assert_eq!(render_to_string(&mut app, 200, 50), screen);
     }
@@ -1223,10 +1231,47 @@ mod tests {
     assert!(!app.help && app.cfg.view_type == ViewType::Gauge);
     assert_eq!(app.proc_view.selected_pid(), Some(631));
 
-    // without the list only the keys of the metrics
+    // without the list the same help, `p` to show it first
     assert!(app.handle_key(key('p')).is_continue() && app.handle_key(key('?')).is_continue());
     let help = render_to_string(&mut app, 200, 50);
-    assert!(help.contains("╭─ macmon ─") && !help.contains("filter"));
+    assert!(help.contains("╭─ help ─") && help.contains("p       show / hide the processes"));
+    assert!(help.contains("/       filter"));
+  }
+
+  #[test]
+  fn m_o_and_p_go_to_their_screen_from_every_screen() {
+    let mut app = with_procs(test_app(), varied_procs());
+    // the Mac page and the options go to each other
+    assert!(app.handle_key(key('m')).is_continue() && app.handle_key(key('o')).is_continue());
+    assert!(!app.system && app.options.is_some());
+    assert!(app.handle_key(key('m')).is_continue() && app.system && app.options.is_none());
+
+    // `p` from the Mac page goes to the list, and shows it when it was hidden
+    assert!(app.handle_key(key('p')).is_continue() && !app.system && app.cfg.show_procs);
+    assert!(app.handle_key(key('p')).is_continue() && !app.cfg.show_procs);
+    assert!(app.handle_key(key('m')).is_continue() && app.handle_key(key('p')).is_continue());
+    assert!(!app.system && app.cfg.show_procs);
+
+    // the files of a process close for them, but take them as text while typed into
+    for c in ['m', 'o', 'p'] {
+      let (mut app, _fake) = info_app();
+      assert!(app.handle_key(key('i')).is_continue() && app.handle_key(key(c)).is_continue());
+
+      let went = match c {
+        'm' => app.system,
+        'o' => app.options.is_some(),
+        _ => !app.cfg.show_procs,
+      };
+
+      assert!(app.info.is_none() && went, "{c}");
+    }
+
+    let (mut app, _fake) = info_app();
+    for c in ['i', '/', 'm'] {
+      assert!(app.handle_key(key(c)).is_continue());
+    }
+
+    assert!(app.info.as_ref().is_some_and(|info| info.typing) && !app.system);
   }
 
   #[test]
@@ -1302,7 +1347,7 @@ mod tests {
     let buf = render_buffer(&mut app, 120, 40);
     let text = screen_text(&buf);
     assert!(row(&buf, 0).starts_with("╭─ Apple M3 Pro (6E+6P+18GPU 36GB) ─"), "{}", row(&buf, 0));
-    assert!(row(&buf, 39).ends_with("─── ? | esc back ─╯"), "{}", row(&buf, 39));
+    assert!(row(&buf, 39).ends_with("─── esc back | ? ─╯"), "{}", row(&buf, 39));
 
     // the numbers right-aligned in each block, the units after them
     for fact in [
@@ -1333,14 +1378,14 @@ mod tests {
     assert!(!app.procs_visible() && !text.contains("WindowServer") && !text.contains("E-CPU"));
     assert!(!text.contains("Wired") && !text.contains("Compressed"));
 
-    // the keys of the metrics do nothing
-    for c in ['p', 'v', 'r', '+', '-', 'o'] {
+    // the settings of the metrics do nothing; the help is the one of every screen
+    for c in ['v', 'r', '+', '-'] {
       assert!(app.handle_key(key(c)).is_continue());
     }
 
     assert!(!file.path().exists(), "nothing saved");
     assert!(app.handle_key(key('?')).is_continue());
-    assert!(render_to_string(&mut app, 120, 40).contains("m       back to the metrics"));
+    assert!(render_to_string(&mut app, 120, 40).contains("╭─ help ─"));
 
     // `q` closes the help, then goes back, as Esc, `m` and Tab do
     assert!(app.handle_key(key('q')).is_continue() && app.handle_key(key('q')).is_continue());
@@ -1390,11 +1435,18 @@ mod tests {
     assert_eq!(border(&mut app, 80, 24), line(13, 14));
     assert_eq!(border(&mut app, 66, 20), line(6, 7));
 
-    // without the list the key hints go with it: the rates stay alone and centered
+    // without the list the key hints come here, right of the rates, 2 cells or more between them;
+    // those before the interval drop first
     assert!(app.handle_key(key('p')).is_continue());
-    assert_eq!(border(&mut app, 80, 24), line(13, 14));
-    assert_eq!(border(&mut app, 66, 20), line(6, 7));
+    let hints = |n: [usize; 3], hints| {
+      format!("╰{}{disk}{}{net}{}{hints} ─╯", dashes(n[0]), dashes(n[1]), dashes(n[2]))
+    };
+    assert_eq!(border(&mut app, 80, 24), hints([4, 6, 4], " procs | -/+ 1s | ?"));
+    assert_eq!(border(&mut app, 66, 20), hints([2, 3, 3], " -/+ 1s | ?"));
     assert!(app.handle_key(key('p')).is_continue());
+
+    // a window too low for the list: no `procs`, as `p` can't show it
+    assert!(border(&mut app, 80, 13).ends_with("─ options | mac | -/+ 1s | ? ─╯"));
 
     // 1000–1023 K is 1.0M, 1000–1023 M is 1.0G and 13.5G is 14G, so a rate stays in 4 cells
     let text = |app: &App| {
@@ -2397,16 +2449,17 @@ mod tests {
     let buf = render_buffer(&mut app, 200, 50);
     let title = proc_row(&buf, 0);
     assert!(title.starts_with("╭─ WindowServer 631 ───"), "{title}");
-    assert!(title.ends_with("─ copy | finder ─╮"), "{title}");
+    assert!(title.ends_with("─ finder | copy ─╮"), "{title}");
     assert!(proc_row(&buf, 1).starts_with("│ 1 fds  1 files "), "{}", proc_row(&buf, 1));
     assert!(proc_row(&buf, 2).starts_with("├─ / filter ───"), "{}", proc_row(&buf, 2));
     assert!(proc_row(&buf, 3).starts_with(&format!("│ exe       {WINDOW_SERVER} ")));
     assert!(proc_row(&buf, 4).starts_with("│ cwd       / "), "{}", proc_row(&buf, 4));
     assert!(proc_row(&buf, 5).starts_with("│ file  r-  /var/log/system.log "));
-    assert_eq!(proc_row(&buf, 29), format!("╰{} ? ─╯", "─".repeat(194)));
+    assert_eq!(proc_row(&buf, 29), format!("╰{} esc back | ? ─╯", "─".repeat(183)));
 
-    // it takes every key, the list's and the global ones (`i` and `q` close it); Ctrl-C still quits
-    for c in ['d', 'k', 'p', 's', 'v'] {
+    // it takes the keys of the list and the settings (`i` and `q` close it, `m` `o` `p` go on to
+    // their screen); Ctrl-C still quits
+    for c in ['d', 'k', 's', 'v'] {
       assert!(app.handle_key(key(c)).is_continue(), "{c}");
     }
     assert!(!app.kill.is_open() && app.cfg.show_procs && app.cfg.view_type == ViewType::Graph);
@@ -2459,7 +2512,7 @@ mod tests {
     assert!(app.handle_key(key('c')).is_continue());
     assert!(row(&render_buffer(&mut app, 200, 50), 49).starts_with("╰─ copied ─"));
     assert!(app.handle_key(key('?')).is_continue());
-    assert!(render_to_string(&mut app, 200, 50).contains("╭─ open files ─"));
+    assert!(render_to_string(&mut app, 200, 50).contains("╭─ help ─"));
     app.handle_mouse(mouse(MouseEventKind::ScrollDown, 100, PROC_Y + 5));
     assert!(press(&mut app, KeyCode::Esc).is_continue());
     assert!(!app.help && app.info.is_some() && cwd_selected(&mut app));
