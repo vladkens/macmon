@@ -239,7 +239,7 @@ pub(super) fn join(items: impl IntoIterator<Item = Vec<Span<'static>>>) -> Vec<S
 }
 
 /// Milliseconds as seconds with up to two decimals: `0.25s`, `1s`, `10s`.
-fn seconds(msec: u32) -> String {
+pub(super) fn seconds(msec: u32) -> String {
   let secs = format!("{:.2}", f64::from(msec) / 1000.0);
   format!("{}s", secs.trim_end_matches('0').trim_end_matches('.'))
 }

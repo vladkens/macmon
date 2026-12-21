@@ -36,7 +36,6 @@ const PROCS: &[Key] = &[
   ("c", "copy the path"),
   ("d", "kill"),
   ("space", "pause / resume the list"),
-  ("o", "columns"),
   ("s S", "sort by the next column, reverse"),
   ("esc", "deselect, then clear the filter"),
 ];
@@ -44,6 +43,7 @@ const PROCS: &[Key] = &[
 const METRICS: &[Key] = &[
   ("p", "show / hide the processes"),
   ("m", "the Mac: chip, disk, battery"),
+  ("o", "options"),
   ("v", "graph / gauge"),
   ("r", "usage weighted by frequency or not"),
   ("- +", "update interval"),
@@ -178,7 +178,8 @@ mod tests {
 
     let metrics = text(Screen::Metrics);
     assert!(metrics.contains("╭─ macmon ─") && metrics.contains("q       quit"));
-    assert!(!metrics.contains("filter"));
+    assert!(metrics.contains("o       options") && !metrics.contains("filter"));
+    assert!(!procs.contains("columns"));
 
     let files = text(Screen::Files);
     assert!(files.contains("╭─ open files ─") && files.contains("esc i   back to the processes"));
