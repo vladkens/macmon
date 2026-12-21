@@ -11,7 +11,7 @@ use ratatui::text::{Line, Span};
 use super::App;
 use super::boxes::{cells, draw_box, render_bottom_border};
 use super::proc_view::format_mem;
-use super::theme::{self, accent, dim, faint, gradient, heading, text};
+use super::theme::{self, accent, busy, dim, faint, gradient, heading, text};
 
 /// Cells of a label, the blank after it included.
 const LABEL_WIDTH: usize = 11;
@@ -163,15 +163,22 @@ impl App {
       x if x.ends_with('M') => "1.0G".into(),
       _ => format!("{:.0}G", bytes as f64 / f64::from(1u32 << 30)),
     };
-    // under 10 MiB/s is background (logs, caches, sync) and dim
-    let rate = |arrow, bytes: u64| {
+    // the rates from which a rate is busy, very busy and the most: below the first it is
+    // background (logs, caches, sync)
+    let rate = |arrow, bytes: u64, steps: [u64; 3]| {
       let value = format!("{:>4}/s", size(bytes));
-      [faint(format!(" {arrow}")), if bytes < 10 << 20 { dim(value) } else { text(value) }]
+      [faint(format!(" {arrow}")), busy(value, steps.iter().filter(|&&x| bytes >= x).count())]
     };
-    let part = |name, a: Option<u64>, b: Option<u64>| {
-      Some([vec![heading(name)], rate("↓", a?).to_vec(), rate("↑", b?).to_vec()].concat())
+    let part = |name, a: Option<u64>, b: Option<u64>, steps| {
+      Some(
+        [vec![heading(name)], rate("↓", a?, steps).to_vec(), rate("↑", b?, steps).to_vec()]
+          .concat(),
+      )
     };
-    [part("disk", m.disk_read, m.disk_write), part("net", m.net_in, m.net_out)]
+    [
+      part("disk", m.disk_read, m.disk_write, [10 << 20, 100 << 20, 1 << 30]),
+      part("net", m.net_in, m.net_out, [1 << 20, 10 << 20, 100 << 20]),
+    ]
   }
 
   /// The name of the Mac, then its model, macOS, the disk and the uptime.

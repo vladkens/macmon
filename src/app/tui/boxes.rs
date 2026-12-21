@@ -393,9 +393,9 @@ impl App {
     self.render_io(f, area, end);
   }
 
-  /// Draws the disk and network rates over the bottom border of the metrics box `area`, centered
-  /// together on the whole border, `IO_GAP` border cells apart, and moved left or closer only when
-  /// the hints from cell `end` are in the way; net is left out when even one cell doesn't fit.
+  /// Draws the disk and network rates over the bottom border of the metrics box `area`, `IO_GAP`
+  /// border cells apart: centered on a border of their own, from the left when the hints from cell
+  /// `end` share it, closer when tight; net is left out when even one cell doesn't fit.
   fn render_io(&self, f: &mut Frame, area: Rect, end: u16) {
     let room = end.saturating_sub(area.x + 2);
     let mut lines: Vec<_> = self.io_parts().into_iter().flatten().map(padded).collect();
@@ -410,8 +410,8 @@ impl App {
     }
 
     let gap = if lines.len() > 1 { IO_GAP.min(room - width) } else { 0 };
-    let centered = (area.width.saturating_sub(4) - width - gap) / 2;
-    let mut x = area.x + 2 + centered.min(room - width - gap);
+    let full = area.width.saturating_sub(4);
+    let mut x = area.x + 2 + if room < full { 0 } else { (full - width - gap) / 2 };
     for line in lines {
       let width = width_u16(&line);
       f.buffer_mut().set_line(x, area.bottom() - 1, &line, width);

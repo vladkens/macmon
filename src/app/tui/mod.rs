@@ -676,7 +676,7 @@ mod tests {
     EnableMouseCapture, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
   };
   use ratatui::layout::Margin;
-  use ratatui::style::Modifier;
+  use ratatui::style::{Color, Modifier};
 
   use super::kill::tests::FakeSys;
   use super::layout::Metric;
@@ -1295,10 +1295,13 @@ mod tests {
     assert_eq!(border(&mut app, 80, 24), line(13, 14));
     assert_eq!(border(&mut app, 66, 20), line(6, 7));
 
-    // the same cells with the list hidden while the hints leave room, then left of them and closer
+    // from the left when the hints share the border, closer when tight
     assert!(app.handle_key(key('p')).is_continue());
     let hints = " ? | -/+ 1s ─╯";
-    assert_eq!(border(&mut app, 80, 24), format!("{}─{hints}", line(13, 0).trim_end_matches('╯')));
+    assert_eq!(
+      border(&mut app, 80, 24),
+      format!("╰─{disk}{}{net}{}{hints}", dashes(8), dashes(13))
+    );
     assert_eq!(border(&mut app, 66, 20), format!("╰─{disk}{}{net}─{hints}", dashes(6)));
     assert!(app.handle_key(key('p')).is_continue());
 
@@ -1309,6 +1312,14 @@ mod tests {
     for (bytes, rate) in [(1010 << 10, "1.0M"), (1010 << 20, "1.0G"), (27 << 29, " 14G")] {
       app.latest.disk_read = Some(bytes);
       assert_eq!(text(&app), format!("disk ↓{rate}/s ↑  1M/s"));
+    }
+
+    // by how busy: dim at rest, the text color, yellow, red; net from rates 10 times lower
+    let colors = [theme::DIM, theme::TEXT, Color::Yellow, Color::Red];
+    for (i, bytes) in [5u64 << 20, 50 << 20, 500 << 20, 2 << 30].into_iter().enumerate() {
+      (app.latest.disk_read, app.latest.net_in) = (Some(bytes), Some(bytes / 10));
+      let [disk, net] = app.io_parts().map(|x| x.unwrap()[2].style.fg);
+      assert_eq!((disk, net), (Some(colors[i]), Some(colors[i])), "{bytes}");
     }
 
     // a part without its readings is left out
