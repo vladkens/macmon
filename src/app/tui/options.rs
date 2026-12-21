@@ -43,9 +43,17 @@ fn rows() -> Vec<Row> {
   SETTINGS.into_iter().chain(OPTIONAL.iter().map(|&c| Row::Column(c))).collect()
 }
 
+/// Rows in each block: the settings, then the columns.
+const LENS: [usize; 2] = [SETTINGS.len(), OPTIONAL.len()];
+
 /// The block of row `i` of `rows()` (0 the settings, 1 the columns) and its line in the block.
 fn line_of(i: usize) -> (usize, usize) {
   i.checked_sub(SETTINGS.len()).map_or((0, i), |line| (1, line))
+}
+
+/// Row of `rows()` at `line` of `block`, as `line_of` gives them.
+fn row_of(block: usize, line: usize) -> usize {
+  block * SETTINGS.len() + line
 }
 
 /// State of the open page.
@@ -61,11 +69,10 @@ pub(super) struct Options {
 }
 
 impl App {
-  /// A key while the options page is open: `↑` `↓` (`k` `j`) move the cursor, `g` `G` (Home, End,
-  /// PgUp, PgDn) to the first or last row, Space and Enter change the row to its next value (the
-  /// interval after the longest to the shortest), `→` `←` (`l` `h`) to the next or the previous
-  /// one (the interval stops at its ends), `v` `r` `-` `+` `p` do what they do on the main screen,
-  /// `?` opens the help, Esc and `o` go back (`App` turns `q` into Esc); others do nothing.
+  /// A key while the options page is open: `↑` `↓` move in the block of the cursor, Tab to the row
+  /// beside it in the other one, `←` `→` change the row (the interval stops at its ends), Space and
+  /// Enter as a click does, the keys of the settings work as on the main screen, Esc and `o` go
+  /// back.
   pub(super) fn options_key(&mut self, code: KeyCode) {
     let Some(options) = &mut self.options else { return };
     let code = match code {
@@ -74,13 +81,21 @@ impl App {
       code => nav_code(code, false),
     };
 
-    let rows = rows();
-    if let Some(at) = step(code, options.at, rows.len(), rows.len()) {
-      options.at = at;
+    // Tab: the row on the same screen line, or the last of a shorter block; a block without the
+    // cursor shows its first rows
+    let (block, line) = line_of(options.at);
+    if let KeyCode::Tab | KeyCode::BackTab = code {
+      let (to, dy) = (1 - block, line.saturating_sub(options.offsets[block]));
+      options.at = row_of(to, dy.min(LENS[to] - 1));
       return;
     }
 
-    let row = rows[options.at];
+    if let Some(line) = step(code, line, LENS[block], LENS[block]) {
+      options.at = row_of(block, line);
+      return;
+    }
+
+    let row = rows()[options.at];
     match code {
       KeyCode::Char(' ') | KeyCode::Enter => self.change_option(row, None),
       KeyCode::Right => self.change_option(row, Some(true)),
@@ -165,27 +180,24 @@ impl App {
     }
   }
 
-  /// The key hints of the page with the cursor on `row`: what Space turns it into, or the arrows on
-  /// the interval, then the way back.
+  /// The key hints of the page with the cursor on `row`: what the arrows turn it into, the way to
+  /// the other block, then the way back.
   fn options_hints(&self, row: Row) -> Vec<Vec<Span<'static>>> {
     let pick = |first: bool, a: &'static str, b: &'static str| if first { a } else { b };
     let cfg = &self.cfg;
     let change = match row {
       Row::View => Some(pick(cfg.view_type == ViewType::Graph, "gauge", "graph")),
       Row::Usage => Some(pick(cfg.ratio_mode == RatioMode::Scaled, "busy time", "by frequency")),
-      Row::Interval => None,
+      Row::Interval => Some("change"),
       Row::Procs if !self.procs_fit => None,
       Row::Procs => Some(pick(cfg.show_procs, "hide", "show")),
       Row::Column(column) => Some(pick(self.proc_view.columns.contains(&column), "hide", "show")),
     };
 
-    let change = match (row, change) {
-      (Row::Interval, _) => vec![hint("← →", "change")],
-      (_, Some(value)) => vec![hint("space", value)],
-      (_, None) => vec![],
-    };
+    let change = change.map(|value| hint("← →", value)).into_iter().collect();
+    let other = hint("tab", pick(matches!(row, Row::Column(_)), "settings", "columns"));
 
-    [vec![hint("?", "")], change, vec![hint("esc", "back")]].concat()
+    [vec![hint("?", "")], change, vec![other, hint("esc", "back")]].concat()
   }
 
   /// Draws the options page over `page`, the place of the process list: the settings on the left
@@ -290,7 +302,7 @@ mod tests {
     "│                                        ✓ DISK   doesn't fit                  │",
     "│                                        ✓ NET    doesn't fit                  │",
     "│                                                                              │",
-    "╰───────────────────────────────────────────────── ? | space gauge | esc back ─╯",
+    "╰───────────────────────────────────── ? | ← → gauge | tab columns | esc back ─╯",
   ];
 
   #[test]
@@ -352,21 +364,30 @@ mod tests {
   }
 
   #[test]
-  fn the_cursor_wraps_around_and_its_bar_spans_the_block_of_its_row() {
+  fn the_cursor_wraps_in_its_block_tab_crosses_and_its_bar_spans_the_block() {
     let mut app = with_procs(test_app(), varied_procs());
     assert!(app.handle_key(key('o')).is_continue());
     let at = |app: &App| app.options.as_ref().unwrap().at;
     let moves = [
-      (KeyCode::Up, 12),
+      // in the settings
+      (KeyCode::Up, 3),
       (KeyCode::Down, 0),
-      (KeyCode::Char('k'), 12),
+      (KeyCode::Char('k'), 3),
       (KeyCode::Char('j'), 0),
-      (KeyCode::Char('G'), 12),
+      (KeyCode::Char('G'), 3),
       (KeyCode::Char('g'), 0),
-      (KeyCode::End, 12),
+      (KeyCode::End, 3),
       (KeyCode::Home, 0),
-      (KeyCode::PageDown, 12),
+      (KeyCode::PageDown, 3),
       (KeyCode::PageUp, 0),
+      // Tab to the row beside it: `processes` and CPU%, NET and the last setting
+      (KeyCode::Char('k'), 3),
+      (KeyCode::Tab, 7),
+      (KeyCode::Char('G'), 12),
+      (KeyCode::Down, 4),
+      (KeyCode::Up, 12),
+      (KeyCode::BackTab, 3),
+      (KeyCode::Char('g'), 0),
     ];
     for (code, row) in moves {
       assert!(press(&mut app, code).is_continue());
@@ -382,10 +403,7 @@ mod tests {
     };
     let (buf, top, _) = page(&mut app, 80, 24);
     assert_eq!(bar(&buf, top + 3), (7, 25));
-    for _ in 0..4 {
-      assert!(app.handle_key(key('j')).is_continue());
-    }
-
+    assert!(press(&mut app, KeyCode::Tab).is_continue());
     let (buf, top, rows) = page(&mut app, 80, 24);
     assert_eq!(bar(&buf, top + 3), (40, 32));
     let app_x = x_of(&rows[3], "APP");
@@ -425,10 +443,11 @@ mod tests {
       assert_eq!(file.saved()["ratio_mode"], mode, "{code:?}");
     }
 
-    // the hint says what Space turns it into
+    // the hint says what the arrows turn it into
     let after = page(&mut app, 80, 24).2;
     assert_eq!(after[4], before[4].replace("by frequency", "busy time   "));
-    assert!(after[13].ends_with("─ ? | space by frequency | esc back ─╯"), "{}", after[13]);
+    let hints = "─ ? | ← → by frequency | tab columns | esc back ─╯";
+    assert!(after[13].ends_with(hints), "{}", after[13]);
     assert!(after.iter().zip(&before).enumerate().all(|(i, (a, b))| i == 4 || i == 13 || a == b));
 
     // interval: Space, Enter and a click go round the steps of `-` `+`; the arrows stop at the ends
@@ -453,7 +472,7 @@ mod tests {
     }
 
     assert!(line(&mut app, 5).contains("interval   0.1s "));
-    assert!(line(&mut app, 13).ends_with("─ ? | ← → change | esc back ─╯"));
+    assert!(line(&mut app, 13).ends_with("─ ? | ← → change | tab columns | esc back ─╯"));
 
     // processes: only the word changes on the page
     assert!(
@@ -461,7 +480,7 @@ mod tests {
     );
     assert_eq!(file.saved()["show_procs"], false);
     assert!(line(&mut app, 6).contains("processes  hidden "));
-    assert!(line(&mut app, 13).ends_with("─ ? | space show | esc back ─╯"));
+    assert!(line(&mut app, 13).ends_with("─ ? | ← → show | tab columns | esc back ─╯"));
     assert!(press(&mut app, KeyCode::Char(' ')).is_continue());
     assert_eq!(file.saved()["show_procs"], true);
   }
@@ -494,17 +513,15 @@ mod tests {
   fn columns_show_and_hide_with_space_or_a_click_and_are_saved() {
     let file = TempConfig::new("columns_show_and_hide_with_space_or_a_click");
     let mut app = with_procs(saving_app(&file), varied_procs());
-    assert!(app.handle_key(key('o')).is_continue());
-    for _ in 0..4 {
-      assert!(app.handle_key(key('j')).is_continue());
-    }
+    assert!(app.handle_key(key('o')).is_continue() && press(&mut app, KeyCode::Tab).is_continue());
 
-    // APP: checked, its name plain; at 80 columns the list has no room for it
-    assert!(press(&mut app, KeyCode::Char(' ')).is_continue());
+    // APP: `→` shows it, as Space does: checked, its name plain; at 80 columns the list has no room
+    // for it
+    assert!(press(&mut app, KeyCode::Right).is_continue());
     assert!(app.proc_view.columns.contains(&ProcSort::App));
     let (buf, top, rows) = page(&mut app, 80, 24);
     assert!(rows[3].contains("✓ APP    doesn't fit "), "{}", rows[3]);
-    assert!(rows[13].ends_with("─ ? | space hide | esc back ─╯"), "{}", rows[13]);
+    assert!(rows[13].ends_with("─ ? | ← → hide | tab settings | esc back ─╯"), "{}", rows[13]);
     let x = x_of(&rows[3], "✓ APP");
     assert_eq!(buf[(x + 2, top + 3)].modifier, Modifier::REVERSED);
 
@@ -559,10 +576,7 @@ mod tests {
     assert_eq!(missing(&mut app, 66), ["TIME", "DISK", "NET"]);
 
     // without USER the list has room for TIME again; a hidden column reads what it shows
-    for _ in 0..5 {
-      assert!(app.handle_key(key('j')).is_continue());
-    }
-
+    assert!(press(&mut app, KeyCode::Tab).is_continue() && app.handle_key(key('j')).is_continue());
     assert!(press(&mut app, KeyCode::Char(' ')).is_continue());
     assert_eq!(missing(&mut app, 66), ["DISK", "NET"]);
     assert!(page(&mut app, 66, 20).2.iter().any(|r| r.contains("  USER   owner of the process")));
@@ -594,26 +608,43 @@ mod tests {
       assert!(rows[1].starts_with("│  settings                      columns "), "{}", rows[1]);
       assert!(rows[2].starts_with("│  view       graph                APP    app it belongs to "));
       assert!(rows[10].starts_with("│                                ✓ NET    doesn't fit "));
-      assert!(rows[11].ends_with("─ ? | space gauge | esc back ─╯"));
+      assert!(rows[11].ends_with("─ ? | ← → gauge | tab columns | esc back ─╯"));
     }
 
-    // 80x16: the list's 8 rows, 5 under the headings; at `G` only the columns scroll, a scrollbar
-    // beside them on the right border
+    // 80x16: the list's 8 rows, 5 under the headings; at the last column only the columns
+    // scroll, a scrollbar beside them on the right border
     let mut app = with_procs(test_app(), varied_procs());
+    let at = |app: &App| app.options.as_ref().unwrap().at;
     assert!(app.handle_key(key('o')).is_continue());
     let (_, top, rows) = page(&mut app, 80, 16);
     assert_eq!(top, 8);
     assert!(rows[2].contains("view") && rows[2].ends_with('↑') && rows[6].ends_with('↓'));
-    assert!(app.handle_key(key('G')).is_continue());
+    assert!(press(&mut app, KeyCode::Tab).is_continue() && app.handle_key(key('G')).is_continue());
     let rows = page(&mut app, 80, 16).2;
     assert!(rows[2].contains("view") && rows[2].contains("MEM"), "{rows:#?}");
     assert!(rows[5].contains("processes") && rows[6].contains("NET"), "{rows:#?}");
-    assert!(app.handle_key(key('g')).is_continue());
+
+    // Tab goes to the row beside it on screen: from NET the last setting, from MEM `view`, and
+    // back to the first rows of the columns
+    for row in [3, 7] {
+      assert!(press(&mut app, KeyCode::Tab).is_continue() && at(&app) == row, "{row}");
+      page(&mut app, 80, 16);
+    }
+
+    assert!(app.handle_key(key('G')).is_continue());
+    page(&mut app, 80, 16);
+    for _ in 0..4 {
+      assert!(app.handle_key(key('k')).is_continue());
+    }
+
+    assert!(press(&mut app, KeyCode::Tab).is_continue() && at(&app) == 0);
+    assert!(press(&mut app, KeyCode::Tab).is_continue() && at(&app) == 4);
     assert!(page(&mut app, 80, 16).2[2].contains("APP"));
 
     // 80x12, no room for the list: the page takes the screen, and `processes` can't change
     let (_, top, rows) = page(&mut app, 80, 12);
     assert!(top == 0 && rows[5].contains("processes  no room"), "{rows:#?}");
+    assert!(press(&mut app, KeyCode::Tab).is_continue());
     for _ in 0..3 {
       assert!(app.handle_key(key('j')).is_continue());
     }

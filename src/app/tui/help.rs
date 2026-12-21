@@ -68,8 +68,9 @@ const MAC: &[Key] = &[("esc m", "back to the metrics")];
 
 const OPTIONS: &[Key] = &[
   ("j k g G", "down, up, the first row, the last"),
-  ("space", "the next value, show / hide a column"),
+  ("tab", "between the settings and the columns"),
   ("← →", "the previous or the next value"),
+  ("space", "the next value, show / hide a column"),
   ("v r p", "as on the metrics"),
   ("- +", "update interval"),
   ("esc o", "back"),
