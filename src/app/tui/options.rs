@@ -59,8 +59,9 @@ fn row_of(block: usize, line: usize) -> usize {
 /// State of the open page.
 #[derive(Debug, Default)]
 pub(super) struct Options {
-  /// Row of the cursor in `rows()`.
+  /// Row of the cursor in `rows()`, and its line in each block when it was last there, for Tab.
   at: usize,
+  last: [usize; 2],
   /// First row of each block on screen, on a page too low for all of them: each scrolls alone.
   offsets: [usize; 2],
   /// The page at the last render, borders included, and its rows on screen, for the mouse.
@@ -69,10 +70,9 @@ pub(super) struct Options {
 }
 
 impl App {
-  /// A key while the options page is open: `↑` `↓` move in the block of the cursor, Tab to the row
-  /// beside it in the other one, `←` `→` change the row (the interval stops at its ends), Space and
-  /// Enter as a click does, the keys of the settings work as on the main screen, Esc and `o` go
-  /// back.
+  /// A key while the options page is open: `↑` `↓` move in the block of the cursor, Tab to where it
+  /// was in the other, `←` `→` change the row and stop at the ends, Space and Enter go round, the
+  /// keys of the settings work as on the main screen, Esc and `o` go back.
   pub(super) fn options_key(&mut self, code: KeyCode) {
     let Some(options) = &mut self.options else { return };
     let code = match code {
@@ -81,12 +81,10 @@ impl App {
       code => nav_code(code, false),
     };
 
-    // Tab: the row on the same screen line, or the last of a shorter block; a block without the
-    // cursor shows its first rows
     let (block, line) = line_of(options.at);
     if let KeyCode::Tab | KeyCode::BackTab = code {
-      let (to, dy) = (1 - block, line.saturating_sub(options.offsets[block]));
-      options.at = row_of(to, dy.min(LENS[to] - 1));
+      options.last[block] = line;
+      options.at = row_of(1 - block, options.last[1 - block]);
       return;
     }
 
@@ -121,6 +119,8 @@ impl App {
 
     let at = Position::new(mouse.column, mouse.row);
     if let Some(&(_, row)) = options.targets.iter().find(|(r, _)| r.contains(at)) {
+      let (block, line) = line_of(options.at);
+      options.last[block] = line;
       options.at = row;
       self.change_option(rows()[row], None);
     } else if !options.rect.contains(at) {
@@ -234,11 +234,8 @@ impl App {
     (options.rect, options.targets) = (page, vec![]);
     for (block, &(x, width, title, len)) in blocks.iter().enumerate() {
       let cursor = Some(line_of(at)).filter(|&(b, _)| b == block).map(|(_, line)| line);
-      // a block without the cursor shows its first rows
-      let offset = match cursor {
-        Some(_) => scroll_offset(options.offsets[block], cursor, body.height.into(), len),
-        None => 0,
-      };
+      // a block without the cursor keeps its place
+      let offset = scroll_offset(options.offsets[block], cursor, body.height.into(), len);
 
       options.offsets[block] = offset;
       let title_rect = Rect::new(x + 1, y, width.saturating_sub(2), head).intersection(inner);
@@ -380,12 +377,15 @@ mod tests {
       (KeyCode::Home, 0),
       (KeyCode::PageDown, 3),
       (KeyCode::PageUp, 0),
-      // Tab to the row beside it: `processes` and CPU%, NET and the last setting
+      // Tab to where the cursor was in the other block, APP at first
       (KeyCode::Char('k'), 3),
-      (KeyCode::Tab, 7),
+      (KeyCode::Tab, 4),
       (KeyCode::Char('G'), 12),
       (KeyCode::Down, 4),
       (KeyCode::Up, 12),
+      (KeyCode::BackTab, 3),
+      (KeyCode::Tab, 12),
+      (KeyCode::Char('g'), 4),
       (KeyCode::BackTab, 3),
       (KeyCode::Char('g'), 0),
     ];
@@ -624,21 +624,14 @@ mod tests {
     assert!(rows[2].contains("view") && rows[2].contains("MEM"), "{rows:#?}");
     assert!(rows[5].contains("processes") && rows[6].contains("NET"), "{rows:#?}");
 
-    // Tab goes to the row beside it on screen: from NET the last setting, from MEM `view`, and
-    // back to the first rows of the columns
-    for row in [3, 7] {
+    // Tab and back: the cursor where it was in each block, the columns still scrolled
+    for row in [0, 12] {
       assert!(press(&mut app, KeyCode::Tab).is_continue() && at(&app) == row, "{row}");
-      page(&mut app, 80, 16);
+      let rows = page(&mut app, 80, 16).2;
+      assert!(rows[2].contains("MEM") && rows[6].contains("NET"), "{rows:#?}");
     }
 
-    assert!(app.handle_key(key('G')).is_continue());
-    page(&mut app, 80, 16);
-    for _ in 0..4 {
-      assert!(app.handle_key(key('k')).is_continue());
-    }
-
-    assert!(press(&mut app, KeyCode::Tab).is_continue() && at(&app) == 0);
-    assert!(press(&mut app, KeyCode::Tab).is_continue() && at(&app) == 4);
+    assert!(app.handle_key(key('g')).is_continue() && at(&app) == 4);
     assert!(page(&mut app, 80, 16).2[2].contains("APP"));
 
     // 80x12, no room for the list: the page takes the screen, and `processes` can't change
