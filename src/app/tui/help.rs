@@ -57,10 +57,13 @@ const MAC: &[Key] = &[("m", "back to the metrics")];
 
 const OPTIONS: &[Key] = &[("← →", "change the value"), ("tab", "settings / columns")];
 
-/// Last line of the help, centered after a blank one: `SUPPORT_TEXT` links to `SUPPORT_URL`.
-const SUPPORT_PREFIX: &str = "Like macmon? Support it: ";
-const SUPPORT_TEXT: &str = "buymeacoffee.com/vladkens";
-const SUPPORT_URL: &str = "https://buymeacoffee.com/vladkens";
+/// Last line of the help, centered after a blank one: its parts, each plain or linked to its URL.
+const SUPPORT: [(&str, &str); 4] = [
+  ("Like macmon? ", ""),
+  ("Star it on GitHub", "https://github.com/vladkens/macmon"),
+  (" or ", ""),
+  ("buy me a coffee", "https://buymeacoffee.com/vladkens"),
+];
 
 impl Screen {
   fn title(self) -> &'static str {
@@ -93,7 +96,9 @@ fn lines(screen: Screen) -> Vec<Line<'static>> {
     lines.push(Line::default());
   }
 
-  lines.push(Line::from(vec![text(SUPPORT_PREFIX), link(SUPPORT_TEXT)]));
+  let part =
+    |&(part, url): &(&'static str, &str)| if url.is_empty() { text(part) } else { link(part) };
+  lines.push(Line::from(SUPPORT.iter().map(part).collect::<Vec<_>>()));
   lines
 }
 
@@ -138,10 +143,15 @@ pub(super) fn render(f: &mut Frame, area: Rect, screen: Screen) {
   }
 
   // linked only when on screen and not cut
-  let (prefix, link_width) = (cells(SUPPORT_PREFIX.len()), cells(SUPPORT_TEXT.len()));
-  if cells(support) < inner.height && prefix + link_width <= inner.width {
-    let y = inner.y + cells(support);
-    hyperlink(buf, support_x + prefix, y, link_width, SUPPORT_URL);
+  if cells(support) < inner.height && cells(lines[support].width()) <= inner.width {
+    let (mut x, y) = (support_x, inner.y + cells(support));
+    for (part, url) in SUPPORT {
+      if !url.is_empty() {
+        hyperlink(buf, x, y, cells(part.len()), url);
+      }
+
+      x += cells(part.len());
+    }
   }
 }
 
@@ -213,6 +223,6 @@ mod tests {
     let top = rows.iter().position(|row| row.contains("╭─ processes")).unwrap();
     let bottom = rows.iter().position(|row| row.contains("esc close")).unwrap();
     assert!(rows[top + 1].trim_matches([' ', '│']).is_empty(), "a blank row under the title");
-    assert!(rows[bottom - 2].contains("Like macmon? Support it"), "{}", rows[bottom - 2]);
+    assert!(rows[bottom - 2].contains("Like macmon? "), "{}", rows[bottom - 2]);
   }
 }

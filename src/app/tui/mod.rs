@@ -1239,30 +1239,37 @@ mod tests {
   }
 
   #[test]
-  fn help_links_the_support_page_centered_and_only_when_the_line_fits() {
-    let text = "buymeacoffee.com/vladkens";
-    let link = format!("\x1b]8;;https://{text}\x1b\\{text}\x1b]8;;\x1b\\");
+  fn help_links_github_and_the_support_page_centered_and_only_when_the_line_fits() {
+    let link = |text: &str, url: &str| format!("\x1b]8;;{url}\x1b\\{text}\x1b]8;;\x1b\\");
+    let star = link("Star it on GitHub", "https://github.com/vladkens/macmon");
+    let coffee = link("buy me a coffee", "https://buymeacoffee.com/vladkens");
     let mut app = with_procs(test_app(), varied_procs());
     assert!(app.handle_key(key('?')).is_continue());
 
     let buf = render_buffer(&mut app, 200, 50);
-    let at = buf.content.iter().position(|cell| cell.symbol() == link).expect("no link");
-    assert_eq!(
-      buf.content[at].diff_option,
-      CellDiffOption::ForcedWidth(NonZeroU16::new(25).unwrap())
-    );
+    let find = |link: &str| buf.content.iter().position(|cell| cell.symbol() == link);
+    let (at, end) = (find(&star).expect("no star link"), find(&coffee).expect("no coffee link"));
+    for (i, width) in [(at, 17), (end, 15)] {
+      assert_eq!(
+        buf.content[i].diff_option,
+        CellDiffOption::ForcedWidth(NonZeroU16::new(width).unwrap())
+      );
+    }
 
     // centered: as many blank cells on each side up to the box borders, ±1; the line is
-    // "Like macmon? Support it: " (25 cells) before the link (25 cells)
+    // "Like macmon? " (13 cells), the first link, " or ", the second link (15 cells)
     let (x, y) = ((at % 200) as u16, (at / 200) as u16);
+    let end_x = (end % 200) as u16 + 15;
+    assert_eq!((end / 200) as u16, y);
     let blank = |x: u16| buf[(x, y)].symbol() == " ";
-    let left = (0..x - 25).rev().take_while(|&x| blank(x)).count();
-    let right = (x + 25..200).take_while(|&x| blank(x)).count();
+    let left = (0..x - 13).rev().take_while(|&x| blank(x)).count();
+    let right = (end_x..200).take_while(|&x| blank(x)).count();
     assert!(left.abs_diff(right) <= 1, "{left} blank cells on the left, {right} on the right");
 
     // still whole in a 60 cells window; cut in a narrower one: plain text, no link
     let buf = render_buffer(&mut app, 60, 50);
-    assert!(buf.content.iter().any(|cell| cell.symbol() == link));
+    assert!(buf.content.iter().any(|cell| cell.symbol() == star));
+    assert!(buf.content.iter().any(|cell| cell.symbol() == coffee));
     let buf = render_buffer(&mut app, 40, 50);
     assert!(screen_text(&buf).contains("Like macmon"));
     assert!(!buf.content.iter().any(|cell| cell.symbol().contains("\x1b]8")));
