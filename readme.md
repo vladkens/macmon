@@ -25,7 +25,7 @@ Used by exo, Beszel and [other open-source projects](#-used-by).
 - 💾 RAM / Swap usage and memory pressure
 - 📈 Historical charts with average and max values
 - 🌡️ Average CPU / GPU temperature
-- 📋 Process list with per-process CPU, memory, power and GPU usage
+- 📋 Process list with per-process CPU, memory, power, GPU, disk and network usage
 - 🎨 Follows your terminal's color scheme
 - 🪟 Can be displayed in a small window
 - 🦀 Written in Rust
@@ -87,13 +87,15 @@ Run `macmon` without a subcommand to open the terminal UI: the metric boxes on t
 
 POWER in the process list is the CPU power of a process plus its share of the GPU power, which macmon splits between processes by their GPU time. The share is an estimate, as good as the GPU time macOS records: under very long GPU jobs, such as `macmon stress gpu`, most of it goes to WindowServer. Other users' processes show `-`: their CPU energy isn't readable without root.
 
+DISK and NET are the bytes a process reads and writes on disk and receives and sends over the network each second. Other users' processes show `-` under DISK, as their disk counters need root. NET covers every process, without loopback traffic, and comes from `nettop`, which macmon runs while the list is on screen.
+
 When the TUI runs as root, preference changes apply only to that session and are not saved. Run without `sudo` to persist settings.
 
 Press `/` to filter the process list: commas separate alternatives, spaces combine words, `!` negates a word. For example `chrome, !helper`, `node mem:500m !user:root` or `app:safari`, which shows the Safari app with its helpers. A plain word looks in the name or pid. Keys take a number, above it or below it with `<`: `cpu:`, `gpu:`, `power:`, `mem:` (`k`, `m`, `g`) and `time:` (`s`, `m`, `h`, `d`); or text: `user:`, `path:`, `dir:` (the working directory), `cmd:` (the command line, of your own processes) and `app:` (the name of the `.app` the process or its responsible process runs from); or an exact local TCP or UDP port, of your own processes: `port:3000`. `Enter` keeps the filter, `Esc` puts back the one before; later `Esc` clears it.
 
 Press `Space` to pause the process list: rows keep their order while values update, new processes wait until you resume, and the files list of `i` stops updating. Press `f` to turn the filter off and on without losing its text.
 
-Press `o` for the options, such as graph or gauge, the update interval and the columns of the process list. `APP` is off by default: the app a process belongs to, its own or the one macOS holds responsible for it, such as Safari for its WebKit helpers.
+Press `o` for the options, such as graph or gauge, the update interval and the columns of the process list. `APP` is off by default: the app a process belongs to, its own or the one macOS holds responsible for it, such as Safari for its WebKit helpers. If you chose the columns before DISK and NET existed, turn them on there.
 
 ### JSON output
 
