@@ -252,7 +252,8 @@ mod tests {
     let mut procs = ProcSampler::new().sample(0.0);
     let started = Instant::now();
     while procs[0].net_bps.is_none() {
-      assert!(started.elapsed() < Duration::from_secs(5), "no sample from nettop");
+      // the first sample is skipped, the second comes a second later, later under a loaded run
+      assert!(started.elapsed() < Duration::from_secs(15), "no sample from nettop");
       thread::sleep(Duration::from_millis(50));
       net.fill(&mut procs);
     }
