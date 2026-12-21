@@ -202,6 +202,25 @@ pub(super) fn format_mem(bytes: u64) -> String {
   }
 }
 
+/// Disk and network rates from which they are busy, very busy and the most: below the first they
+/// are background (logs, caches, sync).
+pub(super) const DISK_STEPS: [u64; 3] = [10 << 20, 100 << 20, 1 << 30];
+pub(super) const NET_STEPS: [u64; 3] = [1 << 20, 10 << 20, 100 << 20];
+
+/// A disk or network rate, `644K/s`, colored by how busy it is against `steps`. The size takes 4
+/// cells, so the rate holds still: 1000–1023 K or M read 1.0 of the next unit and 10–99.9 G drop
+/// the decimal.
+pub(super) fn rate(bytes: u64, steps: [u64; 3]) -> Span<'static> {
+  let size = match format_mem(bytes) {
+    x if x.len() <= 4 => x,
+    x if x.ends_with('K') => "1.0M".into(),
+    x if x.ends_with('M') => "1.0G".into(),
+    _ => format!("{:.0}G", bytes as f64 / f64::from(1u32 << 30)),
+  };
+
+  theme::busy(format!("{size:>4}/s"), steps.iter().filter(|&&x| bytes >= x).count())
+}
+
 /// CPU time, cut and 8 cells up to 9999 days, as htop's TIME+: `M:SS.hh` (hundredths) under an
 /// hour, `H:MM:SS` under a day, then days and hours (`2d03h`).
 fn format_time(ns: u64) -> String {

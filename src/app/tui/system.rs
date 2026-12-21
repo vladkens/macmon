@@ -10,8 +10,8 @@ use ratatui::text::{Line, Span};
 
 use super::App;
 use super::boxes::{cells, draw_box, render_bottom_border};
-use super::proc_view::format_mem;
-use super::theme::{self, accent, busy, dim, faint, gradient, heading, text};
+use super::proc_view::{DISK_STEPS, NET_STEPS, rate};
+use super::theme::{self, accent, dim, faint, gradient, heading, text};
 
 /// Cells of a label, the blank after it included.
 const LABEL_WIDTH: usize = 11;
@@ -155,29 +155,13 @@ impl App {
   /// `↑` write or out. A rate takes 4 cells, so the line holds still.
   pub(super) fn io_parts(&self) -> [Option<Vec<Span<'static>>>; 2] {
     let m = &self.latest;
-    // 1000–1023 K or M reads 1.0 of the next unit and 10–99.9 G drops the decimal, so a rate
-    // stays in 4 cells
-    let size = |bytes: u64| match format_mem(bytes) {
-      x if x.len() <= 4 => x,
-      x if x.ends_with('K') => "1.0M".into(),
-      x if x.ends_with('M') => "1.0G".into(),
-      _ => format!("{:.0}G", bytes as f64 / f64::from(1u32 << 30)),
-    };
-    // the rates from which a rate is busy, very busy and the most: below the first it is
-    // background (logs, caches, sync)
-    let rate = |arrow, bytes: u64, steps: [u64; 3]| {
-      let value = format!("{:>4}/s", size(bytes));
-      [faint(format!(" {arrow}")), busy(value, steps.iter().filter(|&&x| bytes >= x).count())]
-    };
     let part = |name, a: Option<u64>, b: Option<u64>, steps| {
-      Some(
-        [vec![heading(name)], rate("↓", a?, steps).to_vec(), rate("↑", b?, steps).to_vec()]
-          .concat(),
-      )
+      let (a, b) = (rate(a?, steps), rate(b?, steps));
+      Some(vec![heading(name), faint(" ↓"), a, faint(" ↑"), b])
     };
     [
-      part("disk", m.disk_read, m.disk_write, [10 << 20, 100 << 20, 1 << 30]),
-      part("net", m.net_in, m.net_out, [1 << 20, 10 << 20, 100 << 20]),
+      part("disk", m.disk_read, m.disk_write, DISK_STEPS),
+      part("net", m.net_in, m.net_out, NET_STEPS),
     ]
   }
 
