@@ -31,9 +31,6 @@ const QUIET: Duration = Duration::from_millis(100);
 /// samples a second apart.
 const MIN_SAMPLE: Duration = Duration::from_millis(500);
 
-/// `_IO('t', 97)` of `sys/ttycom.h`: makes a terminal the controlling one of the caller's session.
-const TIOCSCTTY: libc::c_ulong = 0x2000_7461;
-
 /// Bytes in and out per second by pid.
 type Rates = HashMap<i32, u64>;
 
@@ -150,10 +147,11 @@ impl NetTop {
     let mut cmd = Command::new("/usr/bin/nettop");
     cmd.args(ARGS).stdin(theirs.try_clone().ok()?).stdout(theirs).stderr(Stdio::null());
     // a session of its own, with the terminal as its controlling one: closing it hangs nettop up
-    let session = || match unsafe { libc::setsid() != -1 && libc::ioctl(0, TIOCSCTTY, 0) != -1 } {
-      true => Ok(()),
-      false => Err(io::Error::last_os_error()),
-    };
+    let session =
+      || match unsafe { libc::setsid() != -1 && libc::ioctl(0, libc::TIOCSCTTY.into(), 0) != -1 } {
+        true => Ok(()),
+        false => Err(io::Error::last_os_error()),
+      };
     let child = unsafe { cmd.pre_exec(session) }.spawn().ok()?;
     drop(cmd); // our copies of nettop's end, so the reader sees it end
 
