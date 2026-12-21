@@ -369,18 +369,28 @@ fn byte_at(text: &str, at: usize) -> usize {
   text.char_indices().nth(at).map_or(text.len(), |(i, _)| i)
 }
 
-/// `code` for navigation: Home and End move the cursor while a filter is typed.
+/// `code` for navigation: `k` `j` are ↑ ↓ and `g` `G` the first and last row, but letters while a
+/// filter is typed, when Home and End move the cursor.
 pub(super) fn nav_code(code: KeyCode, typing: bool) -> KeyCode {
-  if typing && matches!(code, KeyCode::Home | KeyCode::End) { KeyCode::Null } else { code }
+  match code {
+    KeyCode::Home | KeyCode::End if typing => KeyCode::Null,
+    _ if typing => code,
+    KeyCode::Char('k') => KeyCode::Up,
+    KeyCode::Char('j') => KeyCode::Down,
+    KeyCode::Char('g') => KeyCode::Home,
+    KeyCode::Char('G') => KeyCode::End,
+    _ => code,
+  }
 }
 
 /// Filter input on `filter` at character `cursor`: ← / →, Alt-← / Alt-→ or Alt-B / Alt-F (by word),
 /// Home / End and Ctrl-A / Ctrl-E move it, characters, Backspace and Delete edit there, Ctrl-W /
 /// Alt-Backspace delete the word before it, Ctrl-U (what Ghostty sends for Cmd-Backspace) and
-/// Cmd-Backspace delete the whole text, Enter keeps the filter, Esc clears it; both end the input.
-/// Returns whether the filter changed.
+/// Cmd-Backspace delete the whole text, Enter keeps the filter, Esc puts back the one `before` the
+/// input; both end it. Returns whether the filter changed.
 pub(super) fn type_filter(
   filter: &mut String,
+  before: &mut String,
   cursor: &mut usize,
   typing: &mut bool,
   key: KeyEvent,
@@ -422,13 +432,14 @@ pub(super) fn type_filter(
     KeyCode::Delete if *cursor < len => {
       filter.remove(at);
     }
+
     KeyCode::Enter => {
       *typing = false;
       return false;
     }
     KeyCode::Esc => {
       *typing = false;
-      filter.clear();
+      *filter = std::mem::take(before);
     }
     _ => return false,
   }
@@ -651,6 +662,8 @@ pub(super) struct ProcView {
   /// Row of the cursor in the column picker (`o`), while it is open.
   picker: Option<usize>,
   filter: String,
+  /// The filter when `/` started the input, which Esc puts back.
+  before: String,
   filter_enabled: bool,
   /// Filter input mode: keys edit the filter instead of acting as shortcuts.
   typing: bool,
@@ -692,6 +705,7 @@ impl ProcView {
       columns: OPTIONAL.iter().copied().filter(|c| *c != ProcSort::App).collect(),
       picker: None,
       filter: String::new(),
+      before: String::new(),
       filter_enabled: true,
       typing: false,
       cursor: 0,
@@ -740,6 +754,11 @@ impl ProcView {
 
   pub(super) fn typing(&self) -> bool {
     self.typing
+  }
+
+  /// Whether the column picker is open.
+  pub(super) fn picking(&self) -> bool {
+    self.picker.is_some()
   }
 
   /// Ends filter input as Enter does: the filter stays, keys act as shortcuts again.
@@ -939,14 +958,17 @@ impl ProcView {
 
     match key.code {
       _ if self.typing => {
-        if type_filter(&mut self.filter, &mut self.cursor, &mut self.typing, key) {
+        let (filter, before) = (&mut self.filter, &mut self.before);
+        if type_filter(filter, before, &mut self.cursor, &mut self.typing, key) {
           self.refresh(false);
         }
       }
+
       KeyCode::Char(' ') => self.toggle_pause(),
       KeyCode::Char('/') => {
         self.filter_enabled = true;
         self.typing = true;
+        self.before = self.filter.clone();
         self.cursor = self.filter.chars().count();
         self.refresh(false);
       }
@@ -960,8 +982,9 @@ impl ProcView {
       KeyCode::Char('s') if key.modifiers.contains(KeyModifiers::SHIFT) => self.reverse_sort(),
       KeyCode::Char('s') => self.next_sort(),
       KeyCode::Char('o') => self.picker = Some(0),
-      KeyCode::Esc if self.selected.is_some() || !self.filter.is_empty() => {
-        self.selected = None;
+
+      KeyCode::Esc if self.selected.is_some() => self.selected = None,
+      KeyCode::Esc if !self.filter.is_empty() => {
         self.filter.clear();
         self.offset = 0;
         self.refresh(false);
@@ -1035,10 +1058,10 @@ impl ProcView {
   }
 
   /// Applies a mouse event to the cells of the last render: any click ends filter input, a click
-  /// on a column header sorts by it (again: reverses), on a process selects it (on the selected
-  /// one clears the selection); the wheel over the box moves the selection `WHEEL_ROWS` rows, or
-  /// scrolls without one. Anything else is ignored.
-  pub(super) fn handle_mouse(&mut self, mouse: MouseEvent) {
+  /// on a column header sorts by it (again: reverses), on a process selects it; the wheel over the
+  /// box moves the selection `WHEEL_ROWS` rows, or scrolls without one. Anything else is ignored.
+  /// Returns whether the click was on the selected process, which opens its files.
+  pub(super) fn handle_mouse(&mut self, mouse: MouseEvent) -> bool {
     let at = Position::new(mouse.column, mouse.row);
     // with the column picker open only a click on one of its rows does something
     if self.picker.is_some() {
@@ -1049,19 +1072,22 @@ impl ProcView {
         self.toggle_column(OPTIONAL[row]);
       }
 
-      return;
+      return false;
     }
 
     let over_box = self.targets.area.contains(at);
     match mouse.kind {
-      MouseEventKind::Down(MouseButton::Left) => self.click(at),
+      MouseEventKind::Down(MouseButton::Left) => return self.click(at),
       MouseEventKind::ScrollUp if over_box => self.wheel(-(WHEEL_ROWS as isize)),
       MouseEventKind::ScrollDown if over_box => self.wheel(WHEEL_ROWS as isize),
       _ => {}
     }
+
+    false
   }
 
-  fn click(&mut self, at: Position) {
+  /// A click at `at`; `true` on the selected process.
+  fn click(&mut self, at: Position) -> bool {
     self.end_typing();
     let targets = &self.targets;
     if let Some(&(column, _)) = targets.headers.iter().find(|(_, cells)| cells.contains(at)) {
@@ -1070,11 +1096,15 @@ impl ProcView {
       // blank rows below the last process select nothing
       let index = self.offset + usize::from(at.y - targets.body.y);
       if self.selected.is_some_and(|s| s.index == index) {
-        self.selected = None;
-      } else if index < self.rows.len() {
+        return true;
+      }
+
+      if index < self.rows.len() {
         self.select(index);
       }
     }
+
+    false
   }
 
   /// Moves the selection `rows` rows (negative: up) and scrolls the table as much, so the
@@ -1111,7 +1141,7 @@ impl ProcView {
     let cursor = self.typing.then_some(self.cursor);
     let titles = filter_titles(name, &self.filter, cursor, self.filter_enabled, width);
     let actions =
-      || join([hint("i", "info"), hint("e", "finder"), hint("c", "copy"), hint("k", "kill")]);
+      || join([hint("i", "info"), hint("e", "finder"), hint("c", "copy"), hint("d", "kill")]);
     match self.typing {
       true => titles,
       false if self.selected().is_some_and(|p| self.exited(p)) => {
@@ -2095,8 +2125,8 @@ mod tests {
 
     for (text, at, code, modifiers, edited, moved) in cases {
       let (mut filter, mut cursor, mut typing) = (text.to_string(), at, true);
-      let changed =
-        type_filter(&mut filter, &mut cursor, &mut typing, KeyEvent::new(code, modifiers));
+      let key = KeyEvent::new(code, modifiers);
+      let changed = type_filter(&mut filter, &mut String::new(), &mut cursor, &mut typing, key);
       assert_eq!((filter.as_str(), cursor, typing), (edited, moved, true), "{text} {at} {code:?}");
       assert!(changed || text == edited, "{text} {at} {code:?}");
     }
@@ -2228,7 +2258,7 @@ mod tests {
   }
 
   #[test]
-  fn esc_clears_selection_and_filter() {
+  fn esc_puts_back_the_filter_typed_over_then_deselects_then_clears_the_filter() {
     let mut view = view();
     assert!(press(&mut view, KeyCode::Char('/')));
     type_str(&mut view, "saf");
@@ -2238,11 +2268,33 @@ mod tests {
     view.fit(1);
     assert_eq!((view.selected_pid(), view.offset), (Some(77), 1));
 
-    // both at once, and the table back at its top
+    // typed over, the filter comes back as it was
+    assert!(press(&mut view, KeyCode::Char('/')));
+    type_str(&mut view, "ari, x");
     assert!(press(&mut view, KeyCode::Esc));
-    assert_eq!((view.selected_pid(), view.filter(), view.offset), (None, "", 0));
+    assert_eq!((view.filter(), view.typing()), ("saf", false));
+
+    // one step at a time, then the table back at its top
+    assert!(press(&mut view, KeyCode::Esc));
+    assert_eq!((view.selected_pid(), view.filter()), (None, "saf"));
+    assert!(press(&mut view, KeyCode::Esc));
+    assert_eq!((view.filter(), view.offset), ("", 0));
     assert_eq!(pids(&view).len(), 5);
     assert!(!press(&mut view, KeyCode::Esc), "nothing left to clear: a global key");
+  }
+
+  #[test]
+  fn j_k_g_and_g_move_like_the_arrows_but_are_letters_while_typing() {
+    let mut view = view(); // [4410, 631, 2301, 1, 77]
+    view.fit(5);
+    for (c, pid) in [('j', 4410), ('j', 631), ('G', 77), ('j', 4410), ('k', 77), ('g', 4410)] {
+      assert!(press(&mut view, KeyCode::Char(c)), "{c}");
+      assert_eq!(view.selected_pid(), Some(pid), "{c}");
+    }
+
+    assert!(press(&mut view, KeyCode::Char('/')));
+    type_str(&mut view, "jkgG");
+    assert_eq!((view.filter(), view.selected_pid()), ("jkgG", None));
   }
 
   #[test]

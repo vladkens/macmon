@@ -156,6 +156,19 @@ fn procs_due(last: Instant, at: Instant) -> bool {
   at.saturating_duration_since(last) >= PROCS_MIN_GAP
 }
 
+/// The Latin key in the place of `c` on a Russian or Ukrainian layout, in its case; others as they
+/// are.
+fn latin(c: char) -> char {
+  const NATIVE: &str = "йцукенгшщзхъфывапролджэячсмитьбюіїє";
+  const LATIN: &str = "qwertyuiop[]asdfghjkl;'zxcvbnm,.s]'";
+  let lower = c.to_lowercase().next().unwrap_or(c);
+  match NATIVE.chars().zip(LATIN.chars()).find(|&(x, _)| x == lower) {
+    Some((_, x)) if c.is_uppercase() => x.to_ascii_uppercase(),
+    Some((_, x)) => x,
+    None => c,
+  }
+}
+
 /// Sends input events; stops once the app is gone. Nothing redraws on a timer: every frame
 /// follows an event (a sample, an input, a resize), as nothing on screen changes without one.
 fn run_inputs_thread(tx: mpsc::Sender<Event>) {
@@ -365,7 +378,7 @@ pub struct App {
   help: bool,
   /// The info overlay (`i`) of the selected process, while it is open.
   info: Option<Info>,
-  /// The kill popup (`k`) for the selected process.
+  /// The kill popup (`d`) for the selected process.
   kill: Kill,
 
   /// Whether the Mac page (`m`) is on screen in place of the metrics and the process list.
@@ -475,9 +488,12 @@ impl App {
     flow
   }
 
-  /// Applies a key press; `Break` quits. A key closes the help and does what it does (`?`, Esc and
-  /// `q` only close it). The info overlay and the kill popup take every key, then the process
-  /// panel on screen goes first, and takes every key but Ctrl-C while a filter is typed.
+  /// Applies a key press; `Break` quits. Outside a typed filter, Ctrl, Alt or Cmd with a key does
+  /// nothing (but Ctrl-C quits), a letter of a Russian or Ukrainian layout is the Latin one in its
+  /// place, and `q` is Esc while there is something to close, else it quits. A key closes the help
+  /// and does what it does (`?` and Esc only close it). The info overlay and the kill popup take
+  /// every key, then the process panel on screen goes first, and takes every key but Ctrl-C while
+  /// a filter is typed.
   fn handle_key(&mut self, key: KeyEvent) -> ControlFlow<()> {
     if key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::CONTROL {
       return ControlFlow::Break(());
@@ -485,8 +501,27 @@ impl App {
     // `copied` shows until the next key
     self.proc_view.copied = false;
 
+    let typing = self.proc_view.typing() || self.info.as_ref().is_some_and(|info| info.typing);
+    let key = match key.code {
+      _ if typing => key,
+      _ if key
+        .modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER) =>
+      {
+        return ControlFlow::Continue(());
+      }
+      KeyCode::Char(c) => KeyEvent::new(KeyCode::Char(latin(c)), key.modifiers),
+      _ => key,
+    };
+
+    let key = match key.code {
+      KeyCode::Char('q') if !typing && self.closes() => KeyEvent::from(KeyCode::Esc),
+      KeyCode::Char('q') if !typing => return ControlFlow::Break(()),
+      _ => key,
+    };
+
     let help = std::mem::take(&mut self.help);
-    if help && matches!(key.code, KeyCode::Esc | KeyCode::Char('?' | 'q')) {
+    if help && matches!(key.code, KeyCode::Esc | KeyCode::Char('?')) {
       return ControlFlow::Continue(());
     }
 
@@ -511,8 +546,7 @@ impl App {
     }
 
     match key.code {
-      KeyCode::Char('q') | KeyCode::Esc if self.system => self.system = false,
-      KeyCode::Char('q') => return ControlFlow::Break(()),
+      KeyCode::Esc if self.system => self.system = false,
       KeyCode::Char('?') => self.help = true,
       KeyCode::Char('m') | KeyCode::Tab | KeyCode::BackTab => self.system = !self.system,
       // the settings of the metrics
@@ -526,22 +560,37 @@ impl App {
       KeyCode::Char('p') if self.procs_fit => self.cfg.toggle_procs(),
       KeyCode::Char('v') => self.cfg.toggle_view_type(),
       // the last `Char` arm: it takes every character left while the list is on screen
-      KeyCode::Char(c) if self.procs_visible() => match (c, self.proc_view.selected()) {
-        ('i', Some(proc)) if !self.proc_view.exited(proc) => {
-          self.info = Some(Info::new(proc, &*self.kill.sys))
-        }
-        ('k', Some(proc)) if !self.proc_view.exited(proc) => self.kill.open(proc),
-        ('e', Some(proc)) if !proc.path.is_empty() => self.kill.sys.reveal(&proc.path),
-        ('c', Some(proc)) if !proc.path.is_empty() => {
-          self.kill.sys.copy(&proc.path);
-          self.proc_view.copied = true;
-        }
-        _ => {}
-      },
+      KeyCode::Char(_) | KeyCode::Enter if self.procs_visible() => self.act(key.code),
       _ => {}
     }
 
     ControlFlow::Continue(())
+  }
+
+  /// Whether `q` is Esc rather than quit: the help, an overlay or a popup is open, the Mac page is
+  /// on screen, or the list on screen has a filter. A selection alone doesn't count.
+  fn closes(&self) -> bool {
+    let view = &self.proc_view;
+    let list = self.procs_visible() && (view.picking() || !view.filter().is_empty());
+    self.help || self.info.is_some() || self.kill.is_open() || self.system || list
+  }
+
+  /// A key on the selected process: Enter or `i` opens its files, `d` the kill popup (neither on
+  /// an exited one), `e` shows its exe in Finder, `c` copies its path.
+  fn act(&mut self, code: KeyCode) {
+    let Some(proc) = self.proc_view.selected() else { return };
+    match code {
+      KeyCode::Enter | KeyCode::Char('i') if !self.proc_view.exited(proc) => {
+        self.info = Some(Info::new(proc, &*self.kill.sys))
+      }
+      KeyCode::Char('d') if !self.proc_view.exited(proc) => self.kill.open(proc),
+      KeyCode::Char('e') if !proc.path.is_empty() => self.kill.sys.reveal(&proc.path),
+      KeyCode::Char('c') if !proc.path.is_empty() => {
+        self.kill.sys.copy(&proc.path);
+        self.proc_view.copied = true;
+      }
+      _ => {}
+    }
   }
 
   /// Whether the mouse is captured: only for the process list on screen, and not under the help,
@@ -562,8 +611,8 @@ impl App {
       info.handle_mouse(mouse);
     } else if self.kill.is_open() {
       self.kill.handle_mouse(mouse);
-    } else if self.wants_mouse() {
-      self.update_proc_view(|view| view.handle_mouse(mouse));
+    } else if self.wants_mouse() && self.update_proc_view(|view| view.handle_mouse(mouse)) {
+      self.act(KeyCode::Enter);
     }
   }
 
@@ -1060,8 +1109,8 @@ mod tests {
     assert_eq!(file.saved()["ratio_mode"], "Active");
     assert!(render_to_string(&mut app, 200, 50).contains("╭─ E-CPU 50% @ 1800 MHz ─"));
 
-    // -/+ step the interval by 250 ms; `=` is `+` without shift
-    for (c, interval) in [('+', 1250), ('=', 1500), ('-', 1250)] {
+    // -/+ step the interval along its ladder; `=` is `+` without shift
+    for (c, interval) in [('+', 2000), ('=', 5000), ('-', 2000)] {
       assert!(app.handle_key(key(c)).is_continue());
       let saved = (app.cfg.interval(), file.saved()["interval"].clone());
       assert_eq!(saved, (interval, interval.into()), "{c}");
@@ -1079,7 +1128,7 @@ mod tests {
       assert_eq!(cells, line, "row {y}");
     }
     // the key hints show the interval in seconds
-    assert!(row(&buf, 49).ends_with(" ? | -/+ 1.25s ─╯"), "{}", row(&buf, 49));
+    assert!(row(&buf, 49).ends_with(" ? | -/+ 2s ─╯"), "{}", row(&buf, 49));
 
     assert!(app.handle_key(key('v')).is_continue());
     assert_eq!(app.cfg.view_type, ViewType::Graph);
@@ -1366,7 +1415,7 @@ mod tests {
 
     // only the filter keys on the bottom border: the arrows end the input as Enter does
     let footer = row(&render_buffer(&mut app, 200, 50), 49);
-    assert!(footer.ends_with("─ enter keep | esc clear ─╯"), "{footer}");
+    assert!(footer.ends_with("─ enter keep | esc cancel ─╯"), "{footer}");
 
     for c in ['q', 'v', 'r', 'p', '+', '-', 's', '?', 'c'] {
       assert_eq!(app.handle_key(key(c)), ControlFlow::Continue(()), "{c:?} while typing");
@@ -1399,6 +1448,9 @@ mod tests {
     typing(&mut app);
     assert!(app.handle_event(super::Event::FocusLost, &msec).is_continue());
     assert_eq!((app.proc_view.typing(), app.proc_view.filter()), (false, "saf"));
+    // `q` clears the filter as Esc does, then quits
+    assert!(app.handle_key(key('q')).is_continue());
+    assert_eq!(app.proc_view.filter(), "");
     assert_eq!(app.handle_key(key('q')), ControlFlow::Break(()));
 
     // a click, which also selects the row under it: Safari below the `saf` total and its line
@@ -1495,7 +1547,7 @@ mod tests {
   }
 
   #[test]
-  fn click_on_row_selects_and_again_clears() {
+  fn click_on_row_selects_and_again_opens_its_files() {
     let mut app = app_with_procs(varied_procs()); // [631, 2301, 1]
     render_buffer(&mut app, 200, 50);
 
@@ -1505,11 +1557,11 @@ mod tests {
       assert_eq!(app.proc_view.selected_pid(), Some(pid), "x {x}, row {row}");
     }
 
-    // blank rows below the last process keep the selection, the selected row clears it
+    // blank rows below the last process keep the selection, the selected row opens its files
     click(&mut app, 100, PROC_Y + 10);
-    assert_eq!(app.proc_view.selected_pid(), Some(631));
+    assert_eq!((app.proc_view.selected_pid(), app.info.is_some()), (Some(631), false));
     click(&mut app, 30, PROC_Y + 2);
-    assert_eq!(app.proc_view.selected_pid(), None);
+    assert_eq!((app.proc_view.selected_pid(), app.info.is_some()), (Some(631), true));
   }
 
   #[test]
@@ -1978,7 +2030,7 @@ mod tests {
     assert!(press(&mut app, KeyCode::Down).is_continue());
     let wide = title(&mut app, 200);
     assert!(wide.starts_with("╭─ proc 3 ─ / filter ───"), "{wide}");
-    assert!(wide.ends_with("─ info | finder | copy | kill ─╮"), "{wide}");
+    assert!(wide.ends_with("─ info | finder | copy | d kill ─╮"), "{wide}");
 
     // the count bold and plain, the hint keys cyan, their labels faint, the separators dim
     let buf = render_buffer(&mut app, 200, 50);
@@ -1993,13 +2045,13 @@ mod tests {
     assert_eq!(cells.map(style), [bold, plain, cyan, faint, cyan, faint, sep]);
 
     // `e` inside `finder`
-    let cells = ["finder", "er | ", "r | ", "| copy", "copy", "opy", "| kill", "kill", "ill"];
+    let cells = ["finder", "er | ", "r | ", "| copy", "copy", "opy", "| d ", "d kill", " kill"];
     assert_eq!(cells.map(style), [faint, cyan, faint, sep, cyan, faint, sep, cyan, faint]);
 
     // on a narrow box they go first, all together
-    let narrow = "╭─ proc 3 ─ / filter ─ info | finder | copy | kill ─╮";
-    assert_eq!(title(&mut app, 53), narrow);
-    assert_eq!(title(&mut app, 52), format!("╭─ proc 3 ─ / filter {}╮", "─".repeat(30)));
+    let narrow = "╭─ proc 3 ─ / filter ─ info | finder | copy | d kill ─╮";
+    assert_eq!(title(&mut app, 55), narrow);
+    assert_eq!(title(&mut app, 54), format!("╭─ proc 3 ─ / filter {}╮", "─".repeat(32)));
 
     // typing: keys are text, no hints; then a set filter with the selection in it
     for c in "/saf".chars() {
@@ -2012,7 +2064,7 @@ mod tests {
     let filtered = title(&mut app, 200);
     assert!(
       filtered.starts_with("╭─ proc 1/3 ─ / saf ───")
-        && filtered.ends_with(" info | finder | copy | kill ─╮")
+        && filtered.ends_with(" info | finder | copy | d kill ─╮")
     );
   }
 
@@ -2093,9 +2145,9 @@ mod tests {
   }
 
   #[test]
-  fn k_opens_a_popup_and_enter_kills_its_process() {
+  fn d_opens_a_popup_and_enter_kills_its_process() {
     let (mut app, fake) = kill_app();
-    assert!(app.handle_key(key('k')).is_continue());
+    assert!(app.handle_key(key('d')).is_continue());
     // centered over the process box
     let buf = render_buffer(&mut app, 200, 50);
     assert!(row(&buf, 31).contains("╭─ Kill process? ──"), "{}", row(&buf, 31));
@@ -2113,9 +2165,44 @@ mod tests {
   }
 
   #[test]
+  fn q_is_esc_while_something_is_open_and_other_layouts_act_as_latin() {
+    let mut app = app_with_procs(varied_procs()); // [631, 2301, 1]
+    render_buffer(&mut app, 200, 50);
+    // Ctrl, Alt or Cmd with a letter does nothing
+    for modifiers in [KeyModifiers::CONTROL, KeyModifiers::ALT, KeyModifiers::SUPER] {
+      for c in ['q', 'm', 'j'] {
+        assert!(app.handle_key(KeyEvent::new(KeyCode::Char(c), modifiers)).is_continue());
+      }
+    }
+
+    assert_eq!((app.system, app.proc_view.selected_pid()), (false, None));
+
+    // q goes back from the Mac page (`ь` is `m`), the help and the columns (`й` is `q`)
+    assert!(app.handle_key(key('ь')).is_continue() && app.system);
+    assert!(app.handle_key(key('q')).is_continue() && !app.system);
+    assert!(app.handle_key(key('?')).is_continue() && app.help);
+    assert!(app.handle_key(key('q')).is_continue() && !app.help);
+    assert!(app.handle_key(key('o')).is_continue() && app.proc_view.picking());
+    assert!(app.handle_key(key('й')).is_continue() && !app.proc_view.picking());
+
+    // `о` is `j`; Enter opens the files, `ш` (`i`) closes them; Esc deselects and never quits
+    assert!(app.handle_key(key('о')).is_continue());
+    assert_eq!(app.proc_view.selected_pid(), Some(631));
+    assert!(press(&mut app, KeyCode::Enter).is_continue() && app.info.is_some());
+    assert!(app.handle_key(key('ш')).is_continue() && app.info.is_none());
+    assert!(press(&mut app, KeyCode::Esc).is_continue());
+    assert_eq!(app.proc_view.selected_pid(), None);
+    assert!(press(&mut app, KeyCode::Esc).is_continue());
+
+    // a selection alone doesn't keep `q` from quitting
+    assert!(app.handle_key(key('j')).is_continue());
+    assert!(app.handle_key(key('й')).is_break());
+  }
+
+  #[test]
   fn q_closes_the_kill_popup_without_quitting() {
     let (mut app, fake) = kill_app();
-    assert!(app.handle_key(key('k')).is_continue());
+    assert!(app.handle_key(key('d')).is_continue());
     assert!(app.handle_key(key('q')).is_continue());
     assert!(!app.kill.is_open());
     assert_eq!(fake.calls(), [(631, 0)]);
@@ -2126,10 +2213,9 @@ mod tests {
   #[test]
   fn the_kill_popup_takes_clicks_on_its_buttons_and_closes_with_the_list() {
     let (mut app, fake) = kill_app();
-    assert!(app.handle_key(key('k')).is_continue());
+    assert!(app.handle_key(key('d')).is_continue());
     let buf = render_buffer(&mut app, 200, 50);
-    // a click on the list, the wheel and focus loss leave the popup and the list as they are
-    click(&mut app, 10, PROC_Y + 3);
+    // the wheel and focus loss leave the popup and the list as they are
     app.handle_mouse(mouse(MouseEventKind::ScrollDown, 100, PROC_Y + 10));
     assert!(app.handle_event(Event::FocusLost, &RwLock::new(TUI_MIN_MS)).is_continue());
     assert!(app.kill.is_open() && app.proc_view.selected_pid() == Some(631));
@@ -2139,8 +2225,15 @@ mod tests {
     assert!(!app.kill.is_open());
     assert_eq!(fake.calls(), [(631, 0), (631, libc::SIGKILL)]);
 
+    // a click outside closes it, sending nothing, and leaves the list as it is
+    assert!(app.handle_key(key('d')).is_continue());
+    render_buffer(&mut app, 200, 50);
+    click(&mut app, 10, PROC_Y + 3);
+    assert!(!app.kill.is_open() && app.proc_view.selected_pid() == Some(631));
+    assert_eq!(fake.calls(), [(631, 0), (631, libc::SIGKILL), (631, 0)]);
+
     // the window too small for the list
-    assert!(app.handle_key(key('k')).is_continue());
+    assert!(app.handle_key(key('d')).is_continue());
     drop(render_buffer(&mut app, 60, 12));
     assert!(!app.kill.is_open());
   }
@@ -2245,8 +2338,8 @@ mod tests {
       assert!(buf[(x, 49)].modifier.contains(Modifier::BOLD));
     }
 
-    for c in ['i', 'k'] {
-      assert!(app.handle_key(key(c)).is_continue());
+    for code in [KeyCode::Char('i'), KeyCode::Enter, KeyCode::Char('d')] {
+      assert!(press(&mut app, code).is_continue());
     }
 
     assert!(app.info.is_none() && !app.kill.is_open() && fake.calls().is_empty());
@@ -2285,8 +2378,8 @@ mod tests {
     assert!(proc_row(&buf, 5).starts_with("│ file  r-  /var/log/system.log "));
     assert_eq!(proc_row(&buf, 29), format!("╰{} ? ─╯", "─".repeat(194)));
 
-    // it takes every key, the list's and the global ones (`q` closes it); Ctrl-C still quits
-    for c in ['k', 'i', 'p', 's', 'v'] {
+    // it takes every key, the list's and the global ones (`i` and `q` close it); Ctrl-C still quits
+    for c in ['d', 'k', 'p', 's', 'v'] {
       assert!(app.handle_key(key(c)).is_continue(), "{c}");
     }
     assert!(!app.kill.is_open() && app.cfg.show_procs && app.cfg.view_type == ViewType::Graph);
@@ -2364,7 +2457,9 @@ mod tests {
     assert!(app.handle_key(key('/')).is_continue() && app.handle_key(key('q')).is_continue());
     assert!(press(&mut app, KeyCode::Enter).is_continue());
     assert!(row(&mut app, 2).starts_with("├─ / q ───"), "{}", row(&mut app, 2));
-    // then it closes the overlay, with the filter set too
+    // then, as Esc, it clears the filter and closes the overlay
+    assert!(app.handle_key(key('q')).is_continue());
+    assert!(row(&mut app, 2).starts_with("├─ / filter ───"), "{}", row(&mut app, 2));
     assert!(app.handle_key(key('q')).is_continue());
     assert!(app.info.is_none());
     assert!(row(&mut app, 0).starts_with("╭─ proc 3 ─"), "{}", row(&mut app, 0));
@@ -2428,13 +2523,13 @@ mod tests {
   }
 
   #[test]
-  fn k_after_moving_from_the_filter_into_the_list_opens_the_popup() {
+  fn d_after_moving_from_the_filter_into_the_list_opens_the_popup() {
     let mut app = app_with_procs(varied_procs());
     for c in "/saf".chars() {
       assert!(app.handle_key(key(c)).is_continue());
     }
     assert!(press(&mut app, KeyCode::Down).is_continue());
-    assert!(app.handle_key(key('k')).is_continue());
+    assert!(app.handle_key(key('d')).is_continue());
     assert_eq!((app.proc_view.filter(), app.kill.is_open()), ("saf", true));
   }
 

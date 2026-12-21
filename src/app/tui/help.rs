@@ -30,14 +30,15 @@ pub(super) enum Screen {
 const PROCS: &[Key] = &[
   ("/", "filter: node mem:>1g !user:root"),
   ("f", "turn the saved filter off / on"),
-  ("i", "open files and sockets"),
+  ("j k g G", "down, up, the first row, the last"),
+  ("enter i", "open files and sockets"),
   ("e", "show in Finder"),
   ("c", "copy the path"),
-  ("k", "kill"),
+  ("d", "kill"),
   ("space", "pause / resume the list"),
   ("o", "columns"),
   ("s S", "sort by the next column, reverse"),
-  ("esc", "clear the selection and the filter"),
+  ("esc", "deselect, then clear the filter"),
 ];
 
 const METRICS: &[Key] = &[
@@ -48,7 +49,7 @@ const METRICS: &[Key] = &[
   ("- +", "update interval"),
 ];
 
-const EVERY: &[Key] = &[("q", "quit")];
+const EVERY: &[Key] = &[("q", "quit, or esc while there is something to close")];
 
 const FILES: &[Key] = &[
   ("/", "filter"),
@@ -56,9 +57,10 @@ const FILES: &[Key] = &[
   ("e", "show in Finder"),
   ("c", "copy"),
   ("space", "pause / resume the lists"),
+  ("j k g G", "down, up, the first row, the last"),
 ];
 
-const BACK: &[Key] = &[("q", "back to the processes")];
+const BACK: &[Key] = &[("esc i", "back to the processes")];
 
 const MAC: &[Key] = &[("esc m", "back to the metrics")];
 
@@ -179,7 +181,7 @@ mod tests {
     assert!(!metrics.contains("filter"));
 
     let files = text(Screen::Files);
-    assert!(files.contains("╭─ open files ─") && files.contains("q       back to the processes"));
+    assert!(files.contains("╭─ open files ─") && files.contains("esc i   back to the processes"));
     assert!(!files.contains("p       show / hide"));
   }
 
@@ -201,7 +203,8 @@ mod tests {
 
     assert_eq!(style("quit", "q"), [key]);
     assert_eq!(style("update interval", "- +"), [key; 3]);
-    assert_eq!(style("clear the selection", "esc"), [key; 3]);
+    assert_eq!(style("deselect", "esc"), [key; 3]);
+    assert_eq!(style("the first row", "j k g G"), [key; 7]);
     assert_eq!(style("update interval", "update"), [plain; 6]);
   }
 

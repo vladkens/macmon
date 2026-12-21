@@ -89,6 +89,8 @@ pub(super) struct Info {
   proc: ProcInfo,
   files: Result<Vec<OpenFile>, String>,
   filter: String,
+  /// The filter when `/` started the input, which Esc puts back.
+  before: String,
   filter_enabled: bool,
   pub(super) typing: bool,
   /// Character of the filter the cursor stands on while typing.
@@ -116,6 +118,7 @@ impl Info {
       proc,
       files,
       filter,
+      before: String::new(),
       filter_enabled: true,
       typing,
       cursor: 0,
@@ -206,9 +209,8 @@ impl Info {
 
   /// A key: navigation ends filter input, the filter keys are those of the process list, `e`
   /// reveals the selected exe, cwd, directory or file, `c` copies the selected text (`copied`
-  /// shows until the next key), Esc clears the filter; `false` when Esc or
-  /// `q` (no modifier, not typed into the filter) closes the overlay, as they close the other
-  /// popups.
+  /// shows until the next key), Esc clears the filter; `false` when Esc or `i` closes the overlay
+  /// (`App` turns `q` into Esc).
   pub(super) fn handle_key(&mut self, key: KeyEvent, sys: &dyn ProcSys) -> bool {
     self.copied = false;
     let code = nav_code(key.code, self.typing);
@@ -217,15 +219,19 @@ impl Info {
       self.select(index);
       return true;
     }
+
     match key.code {
       _ if self.typing => {
-        if type_filter(&mut self.filter, &mut self.cursor, &mut self.typing, key) {
+        let (filter, before) = (&mut self.filter, &mut self.before);
+        if type_filter(filter, before, &mut self.cursor, &mut self.typing, key) {
           self.follow();
         }
       }
+
       KeyCode::Char('/') => {
         self.filter_enabled = true;
         self.typing = true;
+        self.before = self.filter.clone();
         self.cursor = self.filter.chars().count();
         self.follow();
       }
@@ -233,6 +239,7 @@ impl Info {
         self.filter_enabled = !self.filter_enabled;
         self.follow();
       }
+
       KeyCode::Char('e') => {
         // exe, cwd, dir and file rows, not the command line or sockets
         if let Some(row) = self.rows().get(self.index).filter(|row| row.kind.is_path()) {
@@ -245,14 +252,15 @@ impl Info {
           self.copied = true;
         }
       }
+
       KeyCode::Esc if !self.filter.is_empty() => {
         self.filter.clear();
         self.follow();
       }
-      KeyCode::Esc => return false,
-      KeyCode::Char('q') if key.modifiers.is_empty() => return false,
+      KeyCode::Esc | KeyCode::Char('i') => return false,
       _ => {}
     }
+
     true
   }
 
@@ -307,7 +315,7 @@ impl Info {
       false => hint("/", "filter"),
     };
 
-    let hints = join([hint("enter", "keep"), hint("esc", "clear")]);
+    let hints = join([hint("enter", "keep"), hint("esc", "cancel")]);
     if self.typing { Titles::new(filter).right(hints) } else { Titles::new(filter) }
   }
 
@@ -595,7 +603,7 @@ mod tests {
     let shown = rows(&render(&mut info, 80, 8));
     assert_eq!(shown[0], format!("╭─ WindowServer 631 {}╮", "─".repeat(59)));
     let divider =
-      "├─ / tcp, unix█ ────────────────────────────────────── enter keep | esc clear ─┤";
+      "├─ / tcp, unix█ ───────────────────────────────────── enter keep | esc cancel ─┤";
     assert_eq!(shown[1], divider);
 
     // nothing on the bottom border while typing
@@ -669,7 +677,7 @@ mod tests {
   }
 
   #[test]
-  fn esc_ends_input_clearing_the_filter_then_clears_it_then_closes() {
+  fn esc_puts_back_the_filter_typed_over_then_clears_it_then_closes() {
     let (mut info, fake) = info(Ok(files()));
     let typed = |info: &Info| (info.typing, info.filter.clone(), info.rows().len());
     assert!(press(&mut info, &fake, KeyCode::Char('/')));
@@ -681,27 +689,23 @@ mod tests {
     type_str(&mut info, &fake, "tcp");
     assert!(press(&mut info, &fake, KeyCode::Enter));
     assert_eq!(typed(&info), (false, "tcp".into(), 2));
+    assert!(press(&mut info, &fake, KeyCode::Char('/')));
+    type_str(&mut info, &fake, ", unix");
+    assert!(press(&mut info, &fake, KeyCode::Esc));
+    assert_eq!(typed(&info), (false, "tcp".into(), 2));
     assert!(press(&mut info, &fake, KeyCode::Esc));
     assert_eq!(typed(&info), (false, String::new(), 7));
     assert!(!press(&mut info, &fake, KeyCode::Esc), "closes");
   }
 
   #[test]
-  fn q_closes_unless_typed_into_the_filter() {
+  fn i_closes_unless_typed_into_the_filter() {
     let (mut info, fake) = info(Ok(files()));
-    // with a modifier or in upper case it does nothing
-    for modifiers in [KeyModifiers::CONTROL, KeyModifiers::ALT, KeyModifiers::SUPER] {
-      assert!(info.handle_key(KeyEvent::new(KeyCode::Char('q'), modifiers), &fake));
-    }
-    assert!(press(&mut info, &fake, KeyCode::Char('Q')));
-    // typed, it is text; then it closes, the filter set or not
     assert!(press(&mut info, &fake, KeyCode::Char('/')));
-    type_str(&mut info, &fake, "q");
-    assert_eq!((info.typing, info.filter.as_str()), (true, "q"));
+    type_str(&mut info, &fake, "i");
+    assert_eq!((info.typing, info.filter.as_str()), (true, "i"));
     assert!(press(&mut info, &fake, KeyCode::Enter));
-    assert!(!press(&mut info, &fake, KeyCode::Char('q')), "closes");
-    let (mut info, fake) = self::info(Ok(files()));
-    assert!(!press(&mut info, &fake, KeyCode::Char('q')), "closes");
+    assert!(!press(&mut info, &fake, KeyCode::Char('i')), "closes");
   }
 
   #[test]

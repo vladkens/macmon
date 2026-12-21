@@ -1,4 +1,4 @@
-//! Killing the selected process (`k`) from a popup: Terminate (SIGTERM), Force kill (SIGKILL) or
+//! Killing the selected process (`d`) from a popup: Terminate (SIGTERM), Force kill (SIGKILL) or
 //! Cancel. Only the sampled process gets a signal: a `ps` row (no sampled start time) gets none,
 //! and the start time is read again right before `kill()`; macOS has no identity-bound kill.
 
@@ -107,10 +107,12 @@ struct Popup {
   proc: ProcInfo,
   state: Result<(u64, u64), String>,
   selected: usize,
+  /// The popup and its buttons at the last render.
+  area: Rect,
   rects: Vec<Rect>,
 }
 
-/// The kill popup (`k`) with the system calls it goes through.
+/// The kill popup (`d`) with the system calls it goes through.
 #[derive(Debug)]
 pub(super) struct Kill {
   /// Shared with the info overlay and `e`, which `App` hands them to.
@@ -138,7 +140,8 @@ impl Kill {
   /// Opens the popup for `proc`, Terminate selected.
   pub(super) fn open(&mut self, proc: &ProcInfo) {
     let state = self.check(proc.pid, proc.started);
-    self.popup = Some(Popup { proc: proc.clone(), state, selected: 0, rects: vec![] });
+    let (area, rects) = (Rect::default(), vec![]);
+    self.popup = Some(Popup { proc: proc.clone(), state, selected: 0, area, rects });
   }
 
   /// `started`, when `pid` may be signalled and is still the process sampled with it.
@@ -163,7 +166,7 @@ impl Kill {
   }
 
   /// A key while the popup is open: `←` `→` and Tab select, Enter presses the selected button, Esc
-  /// and `q` (no modifier) the last one (Cancel, OK), as in the help; others do nothing.
+  /// the last one (Cancel, OK; `App` turns `q` into Esc); others do nothing.
   pub(super) fn handle_key(&mut self, key: KeyEvent) {
     let Some(popup) = self.popup.as_mut() else { return };
     let selected = popup.selected;
@@ -173,16 +176,24 @@ impl Kill {
       KeyCode::Right | KeyCode::Tab => popup.selected = (selected + 1).min(last),
       KeyCode::Enter => self.press(Some(selected)),
       KeyCode::Esc => self.press(Some(last)),
-      KeyCode::Char('q') if key.modifiers.is_empty() => self.press(Some(last)),
       _ => {}
     }
   }
 
-  /// A left click on a button presses it; other mouse events do nothing.
+  /// A left click on a button presses it, outside the popup closes it; other mouse events do
+  /// nothing.
   pub(super) fn handle_mouse(&mut self, mouse: MouseEvent) {
+    let Some(popup) = &self.popup else { return };
+    if mouse.kind != MouseEventKind::Down(MouseButton::Left) {
+      return;
+    }
+
     let at = Position::new(mouse.column, mouse.row);
-    let hit = self.popup.as_ref().and_then(|p| p.rects.iter().position(|r| r.contains(at)));
-    self.press(hit.filter(|_| mouse.kind == MouseEventKind::Down(MouseButton::Left)));
+    match popup.rects.iter().position(|r| r.contains(at)) {
+      Some(i) => self.press(Some(i)),
+      None if !popup.area.contains(at) => self.close(),
+      None => {}
+    }
   }
 
   /// Presses button `i` (of `CHOICES` without an error), if any: a signal closes the popup or shows
@@ -190,7 +201,7 @@ impl Kill {
   fn press(&mut self, i: Option<usize>) {
     let (Some(popup), Some(i)) = (self.popup.as_mut(), i) else { return };
     let (&Ok(started), Some(sig)) = (&popup.state, CHOICES[i].1) else { return self.close() };
-    // read again right before `kill()`: a pid reused since `k` gets no signal
+    // read again right before `kill()`: a pid reused since `d` gets no signal
     let same = self.sys.identity(popup.proc.pid) == Some(started);
     let sent = if same { self.sys.signal(popup.proc.pid, sig) } else { Err(libc::ESRCH) };
     match sent {
@@ -219,6 +230,7 @@ impl Kill {
 
     let rows = cells(lines.len());
     let rect = area.centered(Constraint::Length(cells(width)), Constraint::Length(rows + 6));
+    popup.area = rect;
     f.render_widget(Clear, rect);
     let title = if ok { "Kill process?" } else { "Can't kill" };
     let inner = draw_box(f, rect, Titles::new(heading(title)));
@@ -374,10 +386,11 @@ pub(super) mod tests {
   }
 
   #[test]
-  fn k_on_a_process_that_cant_be_killed_shows_why() {
+  fn d_on_a_process_that_cant_be_killed_shows_why() {
     let own = std::process::id() as i32;
     let sampled = Some((631, 0));
-    // the pid, 631 at `k` (`None`: exited), its sampled start time, the error
+
+    // the pid, 631 at `d` (`None`: exited), its sampled start time, the error
     let cases = [
       (0, None, sampled, "Won't kill pid 0"),
       (-1, None, sampled, "Won't kill pid -1"),
@@ -419,19 +432,16 @@ pub(super) mod tests {
       (vec![code(Right), code(Enter)], None, force.clone()),
       (vec![code(Tab), code(Tab), code(BackTab), code(Enter)], None, force),
       (vec![code(Right), code(Left), code(Enter)], None, term),
-      // no wrap around, Cancel, Esc and `q` only close
+      // no wrap around, Cancel and Esc only close
       (vec![code(Right); 4], Some(2), vec![]),
       (vec![code(Left), code(BackTab)], Some(0), vec![]),
       (vec![code(Right), code(Right), code(Enter)], None, vec![]),
       (vec![code(Right), code(Esc)], None, vec![]),
-      (vec![key('q')], None, vec![]),
-      (vec![code(Right), key('q')], None, vec![]),
-      // letters, the first ones of the buttons too, and `q` with a modifier do nothing
+      // letters, the first ones of the buttons too, do nothing (`App` turns `q` into Esc)
       (vec![key('t'), key('f'), key('c'), key('Q')], Some(0), vec![]),
       (vec![code(Right), code(Right), key('t')], Some(2), vec![]),
       (vec![key('y'), key('k'), key('n'), key('T'), code(Down)], Some(0), vec![]),
       (vec![chord('q', KeyModifiers::CONTROL)], Some(0), vec![]),
-      (vec![chord('q', KeyModifiers::SUPER)], Some(0), vec![]),
     ];
     for (keys, selected, sent) in cases {
       let (mut kill, fake) = FakeSys::kill(&[631]);
@@ -445,16 +455,16 @@ pub(super) mod tests {
   #[test]
   fn a_signal_that_fails_shows_why_over_ok() {
     let failing = Some((Some(631), Some(libc::EINVAL)));
-    let (esc, q) = (code(KeyCode::Esc), key('q'));
+    let esc = code(KeyCode::Esc);
     let (term, force) =
       (vec![code(KeyCode::Enter)], vec![code(KeyCode::Right), code(KeyCode::Enter)]);
 
     // 631 at the keys (`None`: exited), the keys, the error, the signals sent, the closing key
     let cases = [
       (None, term.clone(), "Already exited", vec![], esc),
-      (Some((Some(2000), None)), term.clone(), "Already exited", vec![], q),
+      (Some((Some(2000), None)), term.clone(), "Already exited", vec![], esc),
       (Some((None, None)), force, "Already exited", vec![], esc),
-      (failing, term, "Invalid argument", vec![(631, libc::SIGTERM)], q),
+      (failing, term, "Invalid argument", vec![(631, libc::SIGTERM)], esc),
     ];
     for (proc, keys, error, sent, close) in cases {
       let (mut kill, fake) = FakeSys::kill(&[631]);
@@ -462,7 +472,7 @@ pub(super) mod tests {
       fake.set(631, proc);
       keys.iter().for_each(|&key| kill.handle_key(key));
 
-      // OK selected, other keys do nothing, Esc and `q` close
+      // OK selected, other keys do nothing, Esc closes
       for key in [key('t'), key('f'), key('c'), code(KeyCode::Right)] {
         kill.handle_key(key);
         assert_eq!(shown(&kill), Some((Err(error.into()), 0)), "{error}");
@@ -497,7 +507,7 @@ pub(super) mod tests {
   }
 
   #[test]
-  fn a_click_on_a_button_presses_it_other_mouse_events_do_nothing() {
+  fn a_click_on_a_button_presses_it_outside_closes_the_popup() {
     let (left, right) =
       (MouseEventKind::Down(MouseButton::Left), MouseEventKind::Down(MouseButton::Right));
     let (mut kill, fake) = FakeSys::kill(&[631]);
@@ -520,6 +530,13 @@ pub(super) mod tests {
       assert_eq!(shown(&kill), None, "{button}");
     }
     assert_eq!(fake.calls(), [(631, 0), (631, libc::SIGKILL), (631, 0)]);
+
+    // a click outside the popup closes it, sending nothing
+    kill.open(&window_server(631));
+    render(&mut kill, 80, 12);
+    kill.handle_mouse(MouseEvent { kind: left, column: 0, row: 0, modifiers: KeyModifiers::NONE });
+    assert_eq!(shown(&kill), None);
+    assert_eq!(fake.calls(), [(631, 0), (631, libc::SIGKILL), (631, 0), (631, 0)]);
   }
 
   #[test]

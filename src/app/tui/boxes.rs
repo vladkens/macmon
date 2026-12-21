@@ -350,10 +350,10 @@ impl App {
   }
 
   /// Key hints for the bottom border of the lowest box: `? | -/+ 1s` (the help lists the other
-  /// keys), `? | esc back` on the Mac page, or `enter keep | esc clear` while a filter is typed.
+  /// keys), `? | esc back` on the Mac page, or `enter keep | esc cancel` while a filter is typed.
   pub(super) fn footer_hints(&self) -> Vec<Vec<Span<'static>>> {
     if self.proc_view.typing() {
-      return vec![hint("enter", "keep"), hint("esc", "clear")];
+      return vec![hint("enter", "keep"), hint("esc", "cancel")];
     }
 
     if self.system {
