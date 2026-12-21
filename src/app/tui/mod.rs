@@ -1166,7 +1166,7 @@ mod tests {
       assert_eq!(cells, line, "row {y}");
     }
     // the key hints show the interval in seconds
-    let hints = " ? | -/+ 2s | processes | options | Mac ─╯";
+    let hints = " ? | quit | processes | options | mac | -/+ 2s ─╯";
     assert!(row(&buf, 49).ends_with(hints), "{}", row(&buf, 49));
 
     assert!(app.handle_key(key('v')).is_continue());
@@ -1390,12 +1390,10 @@ mod tests {
     assert_eq!(border(&mut app, 80, 24), line(13, 14));
     assert_eq!(border(&mut app, 66, 20), line(6, 7));
 
-    // from the left when the hints share the border, closer when tight
+    // without the list the key hints go with it: the rates stay alone and centered
     assert!(app.handle_key(key('p')).is_continue());
-    // narrower, the hints after the interval give way to the rates
-    let hints = " ? | -/+ 1s | processes ─╯";
-    assert_eq!(border(&mut app, 80, 24), format!("╰─{disk}{}{net}─{hints}", dashes(8)));
-    assert_eq!(border(&mut app, 66, 20), format!("╰─{disk}{}{net}─ ? | -/+ 1s ─╯", dashes(6)));
+    assert_eq!(border(&mut app, 80, 24), line(13, 14));
+    assert_eq!(border(&mut app, 66, 20), line(6, 7));
     assert!(app.handle_key(key('p')).is_continue());
 
     // 1000–1023 K is 1.0M, 1000–1023 M is 1.0G and 13.5G is 14G, so a rate stays in 4 cells

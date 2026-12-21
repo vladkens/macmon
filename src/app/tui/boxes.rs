@@ -252,6 +252,21 @@ fn padded(spans: Vec<Span<'static>>) -> Line<'static> {
   Line::from(line)
 }
 
+/// `hints` that fit in `room` cells joined by ` | `: those before the last drop from the end, the
+/// first and the last stay.
+pub(super) fn fit_hints(mut hints: Vec<Vec<Span<'static>>>, room: u16) -> Vec<Vec<Span<'static>>> {
+  while hints.len() > 2 {
+    let widths: Vec<u16> = hints.iter().map(|hint| spans_width(hint)).collect();
+    if fit_joined(room, &widths) == hints.len() {
+      break;
+    }
+
+    hints.remove(hints.len() - 2);
+  }
+
+  hints
+}
+
 /// Number of leading `items` (by width) that fit in `room` cells joined by ` | `, with a blank
 /// cell at both ends.
 fn fit_joined(room: u16, items: &[u16]) -> usize {
@@ -349,9 +364,9 @@ impl App {
     Span::styled(format!("{:.decimals$}%", load * 100.0), gradient(load))
   }
 
-  /// Key hints for the bottom border of the lowest box: `? | -/+ 1s | processes | options | Mac`
-  /// (`processes` while the window has room for the list), `? | esc back` on the Mac page, or
-  /// `enter keep | esc cancel` while a filter is typed.
+  /// Key hints for the bottom border of the process list: `? | quit | processes | options | mac |
+  /// -/+ 1s`, as the released `? | quit | view | freq | -/+ 1000ms`, or `enter keep | esc cancel`
+  /// while a filter is typed; `? | esc back` on the Mac page. `fit_hints` fits them to the border.
   pub(super) fn footer_hints(&self) -> Vec<Vec<Span<'static>>> {
     if self.proc_view.typing() {
       return vec![hint("enter", "keep"), hint("esc", "cancel")];
@@ -361,10 +376,15 @@ impl App {
       return vec![hint("?", ""), hint("esc", "back")];
     }
 
-    let procs = self.procs_fit.then(|| hint("p", "processes"));
     let interval = hint("-/+", seconds(self.cfg.interval()));
-    let hints = [hint("?", ""), interval].into_iter().chain(procs);
-    hints.chain([hint("o", "options"), hint("m", "Mac")]).collect()
+    vec![
+      hint("?", ""),
+      hint("q", "quit"),
+      hint("p", "processes"),
+      hint("o", "options"),
+      hint("m", "mac"),
+      interval,
+    ]
   }
 
   /// Metrics box: chip and version in the title, the metric boxes inside and the key hints on the
@@ -392,20 +412,15 @@ impl App {
       }
     }
 
-    // beside the rates the hints after the interval drop first, so both rates keep their room
-    let mut hints = if plan.proc.is_none() { self.footer_hints() } else { vec![] };
-    let io: u16 = self.io_parts().into_iter().flatten().map(|part| spans_width(&part) + 2).sum();
-    let widths: Vec<u16> = hints.iter().map(|hint| spans_width(hint)).collect();
-    hints.truncate(fit_joined(area.width.saturating_sub(6 + io), &widths).max(2));
-    let end = render_bottom_border(f, area, hints, |_| vec![]);
-    self.render_io(f, area, end);
+    // the key hints go with the list: the rates have the border to themselves
+    self.render_io(f, area);
   }
 
-  /// Draws the disk and network rates over the bottom border of the metrics box `area`, `IO_GAP`
-  /// border cells apart: centered on a border of their own, from the left when the hints from cell
-  /// `end` share it, closer when tight; net is left out when even one cell doesn't fit.
-  fn render_io(&self, f: &mut Frame, area: Rect, end: u16) {
-    let room = end.saturating_sub(area.x + 2);
+  /// Draws the disk and network rates centered over the bottom border of the metrics box `area`,
+  /// `IO_GAP` border cells apart, closer when tight; net is left out when even one cell doesn't
+  /// fit.
+  fn render_io(&self, f: &mut Frame, area: Rect) {
+    let room = area.width.saturating_sub(4);
     let mut lines: Vec<_> = self.io_parts().into_iter().flatten().map(padded).collect();
     let parts = |lines: &[Line]| lines.iter().map(width_u16).sum::<u16>();
     if lines.len() > 1 && parts(&lines) + 1 > room {
@@ -418,8 +433,7 @@ impl App {
     }
 
     let gap = if lines.len() > 1 { IO_GAP.min(room - width) } else { 0 };
-    let full = area.width.saturating_sub(4);
-    let mut x = area.x + 2 + if room < full { 0 } else { (full - width - gap) / 2 };
+    let mut x = area.x + 2 + (room - width - gap) / 2;
     for line in lines {
       let width = width_u16(&line);
       f.buffer_mut().set_line(x, area.bottom() - 1, &line, width);
