@@ -417,11 +417,18 @@ impl App {
     let mut end = area.right().saturating_sub(2);
     if plan.proc.is_none() {
       let hints = self.footer_hints();
-      let rates: u16 = self.io_parts().into_iter().flatten().map(|x| width_u16(&padded(x))).sum();
-      // the interval and `?` stay and net gives way: their widths, ` | ` and the blank ends
-      let last: u16 = hints.iter().rev().take(2).map(|hint| spans_width(hint)).sum();
-      let room = area.width.saturating_sub(4 + rates + if rates > 0 { 4 } else { 0 });
-      end = render_bottom_border(f, area, fit_hints(hints, room.max(last + 5)), |_| vec![]);
+      // both rates if the interval and `?` fit beside them, else net gives way; the other hints
+      // take what is left, `procs` the last to go
+      let rates: Vec<u16> =
+        self.io_parts().into_iter().flatten().map(|x| width_u16(&padded(x))).collect();
+      let last: u16 = hints.iter().rev().take(2).map(|hint| spans_width(hint)).sum::<u16>() + 5;
+      let room = |rates: &[u16]| {
+        let rates: u16 = rates.iter().sum();
+        area.width.saturating_sub(4 + rates + if rates > 0 { 4 } else { 0 })
+      };
+      let disk = &rates[..rates.len().min(1)];
+      let room = if room(&rates) >= last { room(&rates) } else { room(disk) };
+      end = render_bottom_border(f, area, fit_hints(hints, room.max(last)), |_| vec![]);
     }
 
     self.render_io(f, area, end);
