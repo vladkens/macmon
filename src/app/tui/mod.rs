@@ -593,7 +593,9 @@ impl App {
       KeyCode::Char('p') if self.procs_fit => self.cfg.toggle_procs(),
       KeyCode::Char('v') => self.cfg.toggle_view_type(),
       // the last `Char` arm: it takes every character left while the list is on screen
-      KeyCode::Char(_) | KeyCode::Enter if self.procs_visible() => self.act(key.code),
+      KeyCode::Char(_) | KeyCode::Enter | KeyCode::Right if self.procs_visible() => {
+        self.act(key.code)
+      }
       _ => {}
     }
 
@@ -618,12 +620,12 @@ impl App {
     self.help || open || self.kill.is_open() || self.system || list
   }
 
-  /// A key on the selected process: Enter or `i` opens its files, `d` the kill popup (neither on
-  /// an exited one), `e` shows its exe in Finder, `c` copies its path.
+  /// A key on the selected process: Enter, `i` or → opens its files (← closes them), `d` the kill
+  /// popup (neither on an exited one), `e` shows its exe in Finder, `c` copies its path.
   fn act(&mut self, code: KeyCode) {
     let Some(proc) = self.proc_view.selected() else { return };
     match code {
-      KeyCode::Enter | KeyCode::Char('i') if !self.proc_view.exited(proc) => {
+      KeyCode::Enter | KeyCode::Char('i') | KeyCode::Right if !self.proc_view.exited(proc) => {
         self.info = Some(Info::new(proc, &*self.kill.sys))
       }
       KeyCode::Char('d') if !self.proc_view.exited(proc) => self.kill.open(proc),
@@ -1282,6 +1284,19 @@ mod tests {
     }
 
     assert!(app.info.as_ref().is_some_and(|info| info.typing) && !app.system);
+  }
+
+  #[test]
+  fn right_opens_the_files_and_left_closes_them() {
+    let (mut app, _fake) = info_app();
+    assert!(press(&mut app, KeyCode::Right).is_continue() && app.info.is_some());
+    assert!(press(&mut app, KeyCode::Left).is_continue() && app.info.is_none());
+
+    // while typed into its filter, ← moves the cursor
+    assert!(
+      press(&mut app, KeyCode::Right).is_continue() && app.handle_key(key('/')).is_continue()
+    );
+    assert!(press(&mut app, KeyCode::Left).is_continue() && app.info.is_some());
   }
 
   #[test]

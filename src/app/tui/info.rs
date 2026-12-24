@@ -257,7 +257,7 @@ impl Info {
         self.filter.clear();
         self.follow();
       }
-      KeyCode::Esc | KeyCode::Char('i') => return false,
+      KeyCode::Esc | KeyCode::Char('i') | KeyCode::Left => return false,
       _ => {}
     }
 
