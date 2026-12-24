@@ -69,7 +69,7 @@ fn hyperlink(buf: &mut Buffer, x: u16, y: u16, width: u16, url: &str) {
     .set_diff_option(CellDiffOption::ForcedWidth(forced));
 }
 
-/// Draws the help in a box centered over `area`, `esc back` on its bottom border; a
+/// Draws the help in a box centered over `area`, `? back` on its bottom border; a
 /// window too low for all of it cuts it at the bottom.
 pub(super) fn render(f: &mut Frame, area: Rect) {
   let lines = lines();
@@ -83,7 +83,7 @@ pub(super) fn render(f: &mut Frame, area: Rect) {
 
   f.render_widget(Clear, rect);
   let inner = draw_box(f, rect, Titles::new(heading("help")));
-  render_bottom_border(f, rect, vec![hint("esc", "back")], |_| vec![]);
+  render_bottom_border(f, rect, vec![hint("?", "back")], |_| vec![]);
   let gap = u16::from(inner.height >= cells(lines.len()) + 2);
   let inner = inner.inner(Margin::new(2, gap));
   let buf = f.buffer_mut();
@@ -128,7 +128,7 @@ mod tests {
   #[test]
   fn one_help_the_ways_around_first_then_the_list_keys() {
     let help = rows(80, 30).join("\n");
-    assert!(help.contains("╭─ help ─") && help.contains("─ esc back ─╯"), "{help}");
+    assert!(help.contains("╭─ help ─") && help.contains("─ ? back ─╯"), "{help}");
     let at = |what: &str| help.find(what).unwrap_or_else(|| panic!("{what}"));
     let order =
       ["p        show / hide", "o        options: view", "m        the Mac", "│  process list"];
@@ -167,7 +167,7 @@ mod tests {
     for (width, height) in [(80, 24), (66, 20)] {
       let rows = rows(width, height);
       let top = rows.iter().position(|row| row.contains("╭─ help")).unwrap();
-      let bottom = rows.iter().position(|row| row.contains("esc back")).unwrap();
+      let bottom = rows.iter().position(|row| row.contains("? back")).unwrap();
       assert!(rows[top + 1].trim_matches([' ', '│']).is_empty(), "a blank row under the title");
       assert!(rows[bottom - 2].contains("Like macmon? "), "{}", rows[bottom - 2]);
     }

@@ -321,7 +321,7 @@ impl Info {
 
   /// Draws the overlay over the process box `area`: `<name> <pid>` and `finder | copy` on top, the
   /// counts line and the filter divider when there is room, the rows (paths cut by components) or
-  /// why there are none, and `esc back | ?` on the bottom border (no hints while typing).
+  /// why there are none, and `i back | ?` on the bottom border (no hints while typing).
   pub(super) fn render(&mut self, f: &mut Frame, area: Rect, paused: bool) {
     f.render_widget(Clear, area);
     let name = vec![heading(self.proc.name.clone()), text(format!(" {}", self.proc.pid))];
@@ -367,7 +367,7 @@ impl Info {
 
     // Filter keys stay on the divider while typing; paused remains visible on the bottom.
     if area.height >= 2 {
-      let mut hints = if self.typing { vec![] } else { vec![hint("esc", "back"), hint("?", "")] };
+      let mut hints = if self.typing { vec![] } else { vec![hint("i", "back"), hint("?", "")] };
       if paused {
         hints.insert(0, vec![theme::paused()]);
       }
@@ -664,7 +664,7 @@ mod tests {
       modifiers: KeyModifiers::NONE,
     };
     info.handle_mouse(wheel);
-    assert_eq!(rows(&render(&mut info, 80, 8))[7], format!("╰{} esc back | ? ─╯", "─".repeat(63)));
+    assert_eq!(rows(&render(&mut info, 80, 8))[7], format!("╰{} i back | ? ─╯", "─".repeat(65)));
 
     // a click too
     assert!(press(&mut info, &fake, KeyCode::Char('c')));
@@ -765,7 +765,7 @@ mod tests {
       assert_eq!(shown[1], format!("├─ / filter {}┤", "─".repeat(27)));
       assert_eq!(shown[2], format!("│{text:38}│"));
       assert_eq!((buf[(2, 2)].fg, buf[(2, 2)].modifier), (theme::TEXT, Modifier::DIM), "{text}");
-      assert_eq!(shown[11], format!("╰{} esc back | ? ─╯", "─".repeat(23)));
+      assert_eq!(shown[11], format!("╰{} i back | ? ─╯", "─".repeat(25)));
 
       // nothing to select or reveal
       for code in [KeyCode::Down, KeyCode::End, KeyCode::Char('e')] {
@@ -811,7 +811,7 @@ mod tests {
       "│                                                                                                  │",
       "│                                                                                                  │",
       "│                                                                                                  │",
-      "╰─────────────────────────────────────────────────────────────────────────────────── esc back | ? ─╯",
+      "╰───────────────────────────────────────────────────────────────────────────────────── i back | ? ─╯",
     ];
     assert_eq!(rows(&buf), overlay);
     // `×N` faint like the type and the mode, the paths plain, the exe selected
@@ -941,7 +941,7 @@ mod tests {
       "│ file  r-  ~/Library/…/000003.log                         ┃",
       "│ tcp       ….0.0.1:52344 → 140.82.112.4:443 (established) │",
       "│ tcp       [::1]:8080 (listen)                            ↓",
-      "╰─────────────────────────────────────────── esc back | ? ─╯",
+      "╰───────────────────────────────────────────── i back | ? ─╯",
     ];
     let shown = rows(&buf);
     assert_eq!(shown, overlay);

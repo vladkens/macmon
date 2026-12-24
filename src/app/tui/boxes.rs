@@ -368,14 +368,14 @@ impl App {
 
   /// Key hints for the bottom border of the process list: `? | quit | processes | options | mac |
   /// -/+ 1s`, as the released `? | quit | view | freq | -/+ 1000ms`, or `enter keep | esc cancel`
-  /// while a filter is typed; `? | esc back` on the Mac page. `fit_hints` fits them to the border.
+  /// while a filter is typed; `m back | ?` on the Mac page. `fit_hints` fits them to the border.
   pub(super) fn footer_hints(&self) -> Vec<Vec<Span<'static>>> {
     if self.proc_view.typing() {
       return vec![hint("enter", "keep"), hint("esc", "cancel")];
     }
 
     if self.system {
-      return vec![hint("esc", "back"), hint("?", "")];
+      return vec![hint("m", "back"), hint("?", "")];
     }
 
     // the popup has its own keys and takes every other

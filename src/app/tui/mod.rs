@@ -1357,7 +1357,7 @@ mod tests {
     let buf = render_buffer(&mut app, 120, 40);
     let text = screen_text(&buf);
     assert!(row(&buf, 0).starts_with("╭─ Apple M3 Pro (6E+6P+18GPU 36GB) ─"), "{}", row(&buf, 0));
-    assert!(row(&buf, 39).ends_with("─── esc back | ? ─╯"), "{}", row(&buf, 39));
+    assert!(row(&buf, 39).ends_with("─── m back | ? ─╯"), "{}", row(&buf, 39));
 
     // the numbers right-aligned in each block, the units after them
     for fact in [
@@ -2465,7 +2465,7 @@ mod tests {
     assert!(proc_row(&buf, 3).starts_with(&format!("│ exe       {WINDOW_SERVER} ")));
     assert!(proc_row(&buf, 4).starts_with("│ cwd       / "), "{}", proc_row(&buf, 4));
     assert!(proc_row(&buf, 5).starts_with("│ file  r-  /var/log/system.log "));
-    assert_eq!(proc_row(&buf, 29), format!("╰{} esc back | ? ─╯", "─".repeat(183)));
+    assert_eq!(proc_row(&buf, 29), format!("╰{} i back | ? ─╯", "─".repeat(185)));
 
     // it takes the keys of the list and the settings (`i` and `q` close it, `m` `o` `p` go on to
     // their screen); Ctrl-C still quits

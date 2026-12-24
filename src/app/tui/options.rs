@@ -200,7 +200,7 @@ impl App {
     let change = change.map(|value| hint("← →", value)).into_iter().collect();
     let other = hint("tab", pick(matches!(row, Row::Column(_)), "settings", "columns"));
 
-    [change, vec![other, hint("esc", "back"), hint("?", "")]].concat()
+    [change, vec![other, hint("o", "back"), hint("?", "")]].concat()
   }
 
   /// Draws the options page over `page`, the place of the process list: the settings on the left
@@ -302,7 +302,7 @@ mod tests {
     "│                                        ✓ DISK   needs a wider window         │",
     "│                                        ✓ NET    needs a wider window         │",
     "│                                                                              │",
-    "╰───────────────────────────────────── ← → gauge | tab columns | esc back | ? ─╯",
+    "╰─────────────────────────────────────── ← → gauge | tab columns | o back | ? ─╯",
   ];
 
   #[test]
@@ -458,7 +458,7 @@ mod tests {
     // the hint says what the arrows turn it into
     let after = page(&mut app, 80, 24).2;
     assert_eq!(after[4], before[4].replace("by frequency", "busy time   "));
-    let hints = "─ ← → by frequency | tab columns | esc back | ? ─╯";
+    let hints = "─ ← → by frequency | tab columns | o back | ? ─╯";
     assert!(after[13].ends_with(hints), "{}", after[13]);
     assert!(after.iter().zip(&before).enumerate().all(|(i, (a, b))| i == 4 || i == 13 || a == b));
 
@@ -484,7 +484,7 @@ mod tests {
     }
 
     assert!(line(&mut app, 5).contains("interval   0.1s "));
-    assert!(line(&mut app, 13).ends_with("─ ← → change | tab columns | esc back | ? ─╯"));
+    assert!(line(&mut app, 13).ends_with("─ ← → change | tab columns | o back | ? ─╯"));
 
     // processes: only the word changes on the page
     assert!(
@@ -492,7 +492,7 @@ mod tests {
     );
     assert_eq!(file.saved()["show_procs"], false);
     assert!(line(&mut app, 6).contains("processes  hidden "));
-    assert!(line(&mut app, 13).ends_with("─ ← → show | tab columns | esc back | ? ─╯"));
+    assert!(line(&mut app, 13).ends_with("─ ← → show | tab columns | o back | ? ─╯"));
     assert!(press(&mut app, KeyCode::Char(' ')).is_continue());
     assert_eq!(file.saved()["show_procs"], true);
   }
@@ -533,7 +533,7 @@ mod tests {
     assert!(app.proc_view.columns.contains(&ProcSort::App));
     let (buf, top, rows) = page(&mut app, 80, 24);
     assert!(rows[3].contains("✓ APP    needs a wider window "), "{}", rows[3]);
-    assert!(rows[13].ends_with("─ ← → hide | tab settings | esc back | ? ─╯"), "{}", rows[13]);
+    assert!(rows[13].ends_with("─ ← → hide | tab settings | o back | ? ─╯"), "{}", rows[13]);
     let x = x_of(&rows[3], "✓ APP");
     assert_eq!(buf[(x + 2, top + 3)].modifier, Modifier::REVERSED);
 
@@ -625,7 +625,7 @@ mod tests {
       assert!(
         rows[10].starts_with("│                                ✓ NET    needs a wider window ")
       );
-      assert!(rows[11].ends_with("─ ← → gauge | tab columns | esc back | ? ─╯"));
+      assert!(rows[11].ends_with("─ ← → gauge | tab columns | o back | ? ─╯"));
     }
 
     // 80x16: the list's 8 rows, 5 under the headings; at the last column only the columns
