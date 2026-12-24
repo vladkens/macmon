@@ -48,6 +48,12 @@ pub(super) fn warn<'a>(text: impl Into<Cow<'a, str>>) -> Span<'a> {
   Span::styled(text, Color::Red)
 }
 
+/// A disk or network rate by how busy it is, `level` 0-3: dim at rest, then the text color,
+/// yellow and red.
+pub(super) fn busy<'a>(text: impl Into<Cow<'a, str>>, level: usize) -> Span<'a> {
+  Span::styled(text, [DIM, TEXT, Color::Yellow, Color::Red][level.min(3)])
+}
+
 /// Text in the default color. The color is set, not left out, so text drawn over a border doesn't
 /// take the border's color.
 pub(super) fn text<'a>(text: impl Into<Cow<'a, str>>) -> Span<'a> {

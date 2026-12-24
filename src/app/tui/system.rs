@@ -11,7 +11,7 @@ use ratatui::text::{Line, Span};
 use super::App;
 use super::boxes::{cells, draw_box, render_bottom_border};
 use super::proc_view::format_mem;
-use super::theme::{self, accent, dim, faint, gradient, heading, text};
+use super::theme::{self, accent, busy, dim, faint, gradient, heading, text};
 
 /// Cells of a label, the blank after it included.
 const LABEL_WIDTH: usize = 11;
@@ -150,10 +150,10 @@ impl Block {
 }
 
 impl App {
-  /// `disk   6M/s read   1M/s write ─ net 825K/s in  10K/s out` for the bottom border of the
-  /// metrics box, from the latest sample, in `room` cells: the rates take 4 cells, so the line
-  /// holds still, and a part that doesn't fit or has no readings is left out whole.
-  pub(super) fn io_text(&self, room: usize) -> Vec<Span<'static>> {
+  /// The disk and network rates for the bottom border of the metrics box, from the latest sample:
+  /// `disk ↓644K/s ↑  3M/s` and `net ↓ 34K/s ↑ 24K/s`, None without readings. `↓` is read or in,
+  /// `↑` write or out. A rate takes 4 cells, so the line holds still.
+  pub(super) fn io_parts(&self) -> [Option<Vec<Span<'static>>>; 2] {
     let m = &self.latest;
     // 1000–1023 K or M reads 1.0 of the next unit and 10–99.9 G drops the decimal, so a rate
     // stays in 4 cells
@@ -163,19 +163,22 @@ impl App {
       x if x.ends_with('M') => "1.0G".into(),
       _ => format!("{:.0}G", bytes as f64 / f64::from(1u32 << 30)),
     };
-    let rate = |x: u64, what| [text(format!(" {:>4}/s", size(x))), faint(format!(" {what}"))];
-    let part = |name, (a, a_name), (b, b_name)| {
-      Some([vec![heading(name)], rate(a?, a_name).to_vec(), rate(b?, b_name).to_vec()].concat())
+    // the rates from which a rate is busy, very busy and the most: below the first it is
+    // background (logs, caches, sync)
+    let rate = |arrow, bytes: u64, steps: [u64; 3]| {
+      let value = format!("{:>4}/s", size(bytes));
+      [faint(format!(" {arrow}")), busy(value, steps.iter().filter(|&&x| bytes >= x).count())]
     };
-    let disk = part("disk", (m.disk_read, "read"), (m.disk_write, "write"));
-    let net = part("net", (m.net_in, "in"), (m.net_out, "out"));
-    let mut parts: Vec<_> = [disk, net].into_iter().flatten().collect();
-    let sep = dim(" ─ ");
-    while spans_width(&parts.join(&sep)) > room {
-      parts.pop();
-    }
-
-    parts.join(&sep)
+    let part = |name, a: Option<u64>, b: Option<u64>, steps| {
+      Some(
+        [vec![heading(name)], rate("↓", a?, steps).to_vec(), rate("↑", b?, steps).to_vec()]
+          .concat(),
+      )
+    };
+    [
+      part("disk", m.disk_read, m.disk_write, [10 << 20, 100 << 20, 1 << 30]),
+      part("net", m.net_in, m.net_out, [1 << 20, 10 << 20, 100 << 20]),
+    ]
   }
 
   /// The name of the Mac, then its model, macOS, the disk and the uptime.

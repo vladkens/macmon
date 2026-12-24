@@ -676,7 +676,7 @@ mod tests {
     EnableMouseCapture, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
   };
   use ratatui::layout::Margin;
-  use ratatui::style::Modifier;
+  use ratatui::style::{Color, Modifier};
 
   use super::kill::tests::FakeSys;
   use super::layout::Metric;
@@ -1078,9 +1078,8 @@ mod tests {
       let cells: String = (gauge.left()..gauge.right()).map(|x| buf[(x, y)].symbol()).collect();
       assert_eq!(cells, line, "row {y}");
     }
-    // the key hints show the interval
-    let hints = " mac | -/+ 1250ms ─╯";
-    assert!(row(&buf, 49).ends_with(hints), "{}", row(&buf, 49));
+    // the key hints show the interval in seconds
+    assert!(row(&buf, 49).ends_with(" ? | -/+ 1.25s ─╯"), "{}", row(&buf, 49));
 
     assert!(app.handle_key(key('v')).is_continue());
     assert_eq!(app.cfg.view_type, ViewType::Graph);
@@ -1106,13 +1105,11 @@ mod tests {
     assert!(render_to_string(&mut app, 200, 50).contains("collecting…"));
     assert!(app.procs_visible());
 
-    // a window too small for the list keeps it hidden whatever the setting: `p` changes nothing,
-    // and the key hints leave it out
-    let buf = render_buffer(&mut app, 100, 12);
+    // a window too small for the list keeps it hidden whatever the setting: `p` changes nothing
+    render_buffer(&mut app, 100, 12);
     assert!(!app.procs_visible());
     assert!(app.handle_key(key('p')).is_continue());
     assert!(app.cfg.show_procs);
-    assert!(row(&buf, 11).contains(" ? | mac "), "{}", row(&buf, 11));
   }
 
   #[test]
@@ -1286,23 +1283,43 @@ mod tests {
       (m.disk_read, m.disk_write) = (Some(6 << 20), Some(1 << 20));
       (m.net_in, m.net_out) = (Some(825 << 10), Some(10 << 10));
     });
-    let buf = render_buffer(&mut app, 200, 50);
-    let border = row(&buf, PROC_Y - 1);
-    assert!(
-      border.starts_with("╰─ disk   6M/s read   1M/s write ─ net 825K/s in  10K/s out ──"),
-      "{border}"
-    );
+    // disk and net centered together, 8 border cells apart
+    let border = |app: &mut App, width, height| {
+      let buf = render_buffer(app, width, height);
+      let y = (0..height).find(|&y| row(&buf, y).starts_with('╰')).unwrap();
+      row(&buf, y)
+    };
+    let (disk, net) = (" disk ↓  6M/s ↑  1M/s ", " net ↓825K/s ↑ 10K/s ");
+    let dashes = |n| "─".repeat(n);
+    let line = |left, right| format!("╰{}{disk}{}{net}{}╯", dashes(left), dashes(8), dashes(right));
+    assert_eq!(border(&mut app, 80, 24), line(13, 14));
+    assert_eq!(border(&mut app, 66, 20), line(6, 7));
 
-    // a part that doesn't fit is left out whole
-    let text =
-      |app: &App, room| app.io_text(room).iter().map(|x| x.content.to_string()).collect::<String>();
-    assert_eq!(text(&app, 40), "disk   6M/s read   1M/s write");
-    assert_eq!(text(&app, 20), "");
+    // from the left when the hints share the border, closer when tight
+    assert!(app.handle_key(key('p')).is_continue());
+    let hints = " ? | -/+ 1s ─╯";
+    assert_eq!(
+      border(&mut app, 80, 24),
+      format!("╰─{disk}{}{net}{}{hints}", dashes(8), dashes(13))
+    );
+    assert_eq!(border(&mut app, 66, 20), format!("╰─{disk}{}{net}─{hints}", dashes(6)));
+    assert!(app.handle_key(key('p')).is_continue());
 
     // 1000–1023 K is 1.0M, 1000–1023 M is 1.0G and 13.5G is 14G, so a rate stays in 4 cells
+    let text = |app: &App| {
+      app.io_parts()[0].iter().flatten().map(|x| x.content.to_string()).collect::<String>()
+    };
     for (bytes, rate) in [(1010 << 10, "1.0M"), (1010 << 20, "1.0G"), (27 << 29, " 14G")] {
       app.latest.disk_read = Some(bytes);
-      assert_eq!(text(&app, 40), format!("disk {rate}/s read   1M/s write"));
+      assert_eq!(text(&app), format!("disk ↓{rate}/s ↑  1M/s"));
+    }
+
+    // by how busy: dim at rest, the text color, yellow, red; net from rates 10 times lower
+    let colors = [theme::DIM, theme::TEXT, Color::Yellow, Color::Red];
+    for (i, bytes) in [5u64 << 20, 50 << 20, 500 << 20, 2 << 30].into_iter().enumerate() {
+      (app.latest.disk_read, app.latest.net_in) = (Some(bytes), Some(bytes / 10));
+      let [disk, net] = app.io_parts().map(|x| x.unwrap()[2].style.fg);
+      assert_eq!((disk, net), (Some(colors[i]), Some(colors[i])), "{bytes}");
     }
 
     // a part without its readings is left out

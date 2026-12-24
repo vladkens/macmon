@@ -25,6 +25,8 @@ const GIB: f64 = (1u64 << 30) as f64;
 const SEPARATOR: &str = " | ";
 /// Fewest cells worth a text on the left of a bottom border; with less room it is left out.
 const BORDER_TEXT_MIN: u16 = 8;
+/// Border cells between the disk and the network rates.
+const IO_GAP: u16 = 8;
 /// Least full height of a power graph (mW), so an idle 0.05 W doesn't fill its box.
 const POWER_FLOOR_MW: u64 = 2000;
 /// The same for the total power box: the whole Mac draws a few watts even at rest.
@@ -236,6 +238,12 @@ pub(super) fn join(items: impl IntoIterator<Item = Vec<Span<'static>>>) -> Vec<S
   spans
 }
 
+/// Milliseconds as seconds with up to two decimals: `0.25s`, `1s`, `10s`.
+fn seconds(msec: u32) -> String {
+  let secs = format!("{:.2}", f64::from(msec) / 1000.0);
+  format!("{}s", secs.trim_end_matches('0').trim_end_matches('.'))
+}
+
 /// `spans` with a blank cell at both ends.
 fn padded(spans: Vec<Span<'static>>) -> Line<'static> {
   let mut line = vec![Span::raw(" ")];
@@ -281,17 +289,16 @@ fn cut_spans(spans: Vec<Span<'static>>, max: usize) -> Vec<Span<'static>> {
   cut
 }
 
-/// Draws `hints` (right-aligned) and a text (left) over the bottom border of box `area`. Like
-/// titles, they keep a border cell next to the corners and between each other. The hints come
-/// first and drop from the end when the border is too short, so `?` stays as long as it fits.
-/// The text gets the cells left: `text` makes it for that many cells (without its blank cells), and
-/// it is cut with `…` when longer, or left out with fewer than `BORDER_TEXT_MIN`.
+/// Draws `hints` (right-aligned) and a text (left) over the bottom border of box `area`, a border
+/// cell from the corners and each other. The hints drop from the end when the border is too
+/// short, so `?` stays as long as it fits. The text gets the cells left: `text` makes it for that
+/// many cells, cut with `…` or left out under `BORDER_TEXT_MIN`. Returns the end of those cells.
 pub(super) fn render_bottom_border(
   f: &mut Frame,
   area: Rect,
   hints: Vec<Vec<Span<'static>>>,
   text: impl FnOnce(usize) -> Vec<Span<'static>>,
-) {
+) -> u16 {
   let y = area.bottom() - 1;
   let mut free = area.width.saturating_sub(4);
 
@@ -311,6 +318,8 @@ pub(super) fn render_bottom_border(
       f.buffer_mut().set_line(area.x + 2, y, &padded(spans), room + 2);
     }
   }
+
+  area.x + 2 + free
 }
 
 // MARK: Metric boxes
@@ -340,25 +349,18 @@ impl App {
     Span::styled(format!("{:.decimals$}%", load * 100.0), gradient(load))
   }
 
-  /// Key hints for the bottom border of the lowest box: `? | procs | mac | -/+ 1000ms` (no `procs`
-  /// while the list doesn't fit), `? | esc back` on the Mac page, or `enter keep | esc clear` while
-  /// a filter is typed.
+  /// Key hints for the bottom border of the lowest box: `? | -/+ 1s` (the help lists the other
+  /// keys), `? | esc back` on the Mac page, or `enter keep | esc clear` while a filter is typed.
   pub(super) fn footer_hints(&self) -> Vec<Vec<Span<'static>>> {
     if self.proc_view.typing() {
       return vec![hint("enter", "keep"), hint("esc", "clear")];
     }
 
-    let mut hints = vec![hint("?", "")];
     if self.system {
       return vec![hint("?", ""), hint("esc", "back")];
     }
 
-    if self.procs_fit {
-      hints.push(hint("p", "procs"));
-    }
-
-    hints.extend([hint("m", "mac"), hint("-/+", format!("{}ms", self.cfg.interval()))]);
-    hints
+    vec![hint("?", ""), hint("-/+", seconds(self.cfg.interval()))]
   }
 
   /// Metrics box: chip and version in the title, the metric boxes inside and the key hints on the
@@ -387,7 +389,34 @@ impl App {
     }
 
     let hints = if plan.proc.is_none() { self.footer_hints() } else { vec![] };
-    render_bottom_border(f, area, hints, |room| self.io_text(room));
+    let end = render_bottom_border(f, area, hints, |_| vec![]);
+    self.render_io(f, area, end);
+  }
+
+  /// Draws the disk and network rates over the bottom border of the metrics box `area`, `IO_GAP`
+  /// border cells apart: centered on a border of their own, from the left when the hints from cell
+  /// `end` share it, closer when tight; net is left out when even one cell doesn't fit.
+  fn render_io(&self, f: &mut Frame, area: Rect, end: u16) {
+    let room = end.saturating_sub(area.x + 2);
+    let mut lines: Vec<_> = self.io_parts().into_iter().flatten().map(padded).collect();
+    let parts = |lines: &[Line]| lines.iter().map(width_u16).sum::<u16>();
+    if lines.len() > 1 && parts(&lines) + 1 > room {
+      lines.pop();
+    }
+
+    let width = parts(&lines);
+    if lines.is_empty() || width > room {
+      return;
+    }
+
+    let gap = if lines.len() > 1 { IO_GAP.min(room - width) } else { 0 };
+    let full = area.width.saturating_sub(4);
+    let mut x = area.x + 2 + if room < full { 0 } else { (full - width - gap) / 2 };
+    for line in lines {
+      let width = width_u16(&line);
+      f.buffer_mut().set_line(x, area.bottom() - 1, &line, width);
+      x += width + gap;
+    }
   }
 
   /// Chip as in the original UI (`Apple M3 Pro (6E+6P+18GPU 36GB)`) left, `macmon vX` right; the
@@ -561,9 +590,18 @@ mod tests {
   use ratatui::text::Span;
 
   use super::{
-    Titles, draw_box, draw_scrollbar, fit_titles, hint, place_titles, render_bottom_border,
+    Titles, draw_box, draw_scrollbar, fit_titles, hint, place_titles, render_bottom_border, seconds,
   };
   use crate::tui::theme::{self, dim, text};
+
+  #[test]
+  fn the_interval_reads_in_seconds() {
+    for (msec, label) in
+      [(100, "0.1s"), (250, "0.25s"), (333, "0.33s"), (1000, "1s"), (10000, "10s")]
+    {
+      assert_eq!(seconds(msec), label);
+    }
+  }
 
   #[test]
   fn a_scrollbar_needs_3_rows() {
@@ -667,7 +705,13 @@ mod tests {
       let hints = vec![hint("?", "help"), hint("q", "quit")];
       let power = |_: usize| vec![text("Power 6.60W"), dim(" (6.60, 6.60)")];
       let mut term = Terminal::new(TestBackend::new(width, 1)).unwrap();
-      term.draw(|f| render_bottom_border(f, f.area(), hints, power)).unwrap().buffer.clone()
+      term
+        .draw(|f| {
+          render_bottom_border(f, f.area(), hints, power);
+        })
+        .unwrap()
+        .buffer
+        .clone()
     };
     let border = |width| {
       let buf = draw(width);
