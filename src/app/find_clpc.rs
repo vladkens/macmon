@@ -212,7 +212,7 @@ fn mean(phase: &Phase, get: impl Fn(&Sample) -> Option<f64>) -> Option<f64> {
     sum += value * row.seconds;
     seconds += row.seconds;
   }
-  (seconds > 0.).then(|| sum / seconds)
+  (seconds > 0.).then_some(sum / seconds)
 }
 
 fn classify(counters: &[String], phases: &[Phase], powermetrics: bool) -> Vec<Mapping> {
