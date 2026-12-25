@@ -163,6 +163,8 @@ mod tests {
       cpu_power_w: power,
       gpu_power_w: 0.0,
       gpu_pct: gpu,
+      disk_bps: None,
+      net_bps: None,
       started: None,
     }
   }

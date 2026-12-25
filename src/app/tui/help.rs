@@ -1,4 +1,4 @@
-//! Help overlay (`?`): the keys of the screen it opens on, then those of the screen under it.
+//! Help overlay (`?`): one help on every screen, the ways around first, then the list's keys.
 
 use std::num::NonZeroU16;
 
@@ -14,89 +14,44 @@ use super::theme::{self, heading, link, text};
 /// A key and what it does.
 type Key = (&'static str, &'static str);
 
-/// The screen the help opens on.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Screen {
-  /// The metrics without the process list.
-  Metrics,
-  /// The metrics and the process list.
-  Procs,
-  /// The Mac page.
-  System,
-  /// The open files of a process (`i`).
-  Files,
-}
+// Only what can't be guessed: no arrows, Esc or `q`, and none of the keys of the options page,
+// which its border shows. The same on every screen.
+const MAIN: &[Key] = &[
+  ("p", "show / hide the process list"),
+  ("o", "options: view, interval, columns"),
+  ("m", "the Mac: chip, disk, battery"),
+];
 
-const PROCS: &[Key] = &[
+const LIST: &[Key] = &[
   ("/", "filter: node mem:>1g !user:root"),
-  ("f", "turn the saved filter off / on"),
-  ("i", "open files and sockets"),
+  ("f", "turn the kept filter off / on"),
+  ("enter i", "open files and sockets"),
   ("e", "show in Finder"),
   ("c", "copy the path"),
-  ("k", "kill"),
-  ("space", "pause / resume the list"),
-  ("o", "columns"),
+  ("d", "kill"),
   ("s S", "sort by the next column, reverse"),
-  ("esc", "clear the selection and the filter"),
+  ("space", "pause / resume"),
 ];
 
-const METRICS: &[Key] = &[
-  ("p", "show / hide the processes"),
-  ("m", "the Mac: chip, disk, battery"),
-  ("v", "graph / gauge"),
-  ("r", "usage weighted by frequency or not"),
-  ("- +", "update interval"),
+/// Last line of the help, centered after a blank one: its parts, each plain or linked to its URL.
+const SUPPORT: [(&str, &str); 4] = [
+  ("Like macmon? ", ""),
+  ("Star it on GitHub", "https://github.com/vladkens/macmon"),
+  (" or ", ""),
+  ("buy me a coffee", "https://buymeacoffee.com/vladkens"),
 ];
-
-const EVERY: &[Key] = &[("q", "quit")];
-
-const FILES: &[Key] = &[
-  ("/", "filter"),
-  ("f", "turn the saved filter off / on"),
-  ("e", "show in Finder"),
-  ("c", "copy"),
-  ("space", "pause / resume the lists"),
-];
-
-const BACK: &[Key] = &[("q", "back to the processes")];
-
-const MAC: &[Key] = &[("esc m", "back to the metrics")];
-
-/// Last line of the help, centered after a blank one: `SUPPORT_TEXT` links to `SUPPORT_URL`.
-const SUPPORT_PREFIX: &str = "Like macmon? Support it: ";
-const SUPPORT_TEXT: &str = "buymeacoffee.com/vladkens";
-const SUPPORT_URL: &str = "https://buymeacoffee.com/vladkens";
-
-impl Screen {
-  fn title(self) -> &'static str {
-    match self {
-      Self::Metrics | Self::System => "macmon",
-      Self::Procs => "processes",
-      Self::Files => "open files",
-    }
-  }
-
-  /// Keys of this screen first, then of the one under it, a blank line after each group.
-  fn keys(self) -> &'static [&'static [&'static [Key]]] {
-    match self {
-      Self::Metrics => &[&[METRICS, EVERY]],
-      Self::Procs => &[&[PROCS], &[METRICS, EVERY]],
-      Self::System => &[&[MAC]],
-      Self::Files => &[&[FILES], &[BACK]],
-    }
-  }
-}
 
 /// The help text: keys in `theme::key`, what they do plain, then the support line.
-fn lines(screen: Screen) -> Vec<Line<'static>> {
-  let row = |&(k, what): &Key| Line::from(vec![theme::key(format!("{k:<8}")), text(what)]);
-  let mut lines = vec![];
-  for group in screen.keys() {
-    lines.extend(group.iter().copied().flatten().map(row));
-    lines.push(Line::default());
-  }
+fn lines() -> Vec<Line<'static>> {
+  let row = |&(k, what): &Key| Line::from(vec![theme::key(format!("{k:<9}")), text(what)]);
+  let mut lines: Vec<Line> = MAIN.iter().map(row).collect();
+  lines.extend([Line::default(), Line::from(heading("process list"))]);
+  lines.extend(LIST.iter().map(row));
+  lines.push(Line::default());
 
-  lines.push(Line::from(vec![text(SUPPORT_PREFIX), link(SUPPORT_TEXT)]));
+  let part =
+    |&(part, url): &(&'static str, &str)| if url.is_empty() { text(part) } else { link(part) };
+  lines.push(Line::from(SUPPORT.iter().map(part).collect::<Vec<_>>()));
   lines
 }
 
@@ -114,10 +69,10 @@ fn hyperlink(buf: &mut Buffer, x: u16, y: u16, width: u16, url: &str) {
     .set_diff_option(CellDiffOption::ForcedWidth(forced));
 }
 
-/// Draws the help of `screen` in a box centered over `area`, `esc close` on its bottom border; a
+/// Draws the help in a box centered over `area`, `? back` on its bottom border; a
 /// window too low for all of it cuts it at the bottom.
-pub(super) fn render(f: &mut Frame, area: Rect, screen: Screen) {
-  let lines = lines(screen);
+pub(super) fn render(f: &mut Frame, area: Rect) {
+  let lines = lines();
   // two blank columns and a border on both sides, a blank row and a border above and below
   let width = cells(lines.iter().map(Line::width).max().unwrap_or(0) + 6);
   let height = cells(lines.len() + 4);
@@ -127,8 +82,8 @@ pub(super) fn render(f: &mut Frame, area: Rect, screen: Screen) {
   }
 
   f.render_widget(Clear, rect);
-  let inner = draw_box(f, rect, Titles::new(heading(screen.title())));
-  render_bottom_border(f, rect, vec![hint("esc", "close")], |_| vec![]);
+  let inner = draw_box(f, rect, Titles::new(heading("help")));
+  render_bottom_border(f, rect, vec![hint("?", "back")], |_| vec![]);
   let gap = u16::from(inner.height >= cells(lines.len()) + 2);
   let inner = inner.inner(Margin::new(2, gap));
   let buf = f.buffer_mut();
@@ -141,10 +96,15 @@ pub(super) fn render(f: &mut Frame, area: Rect, screen: Screen) {
   }
 
   // linked only when on screen and not cut
-  let (prefix, link_width) = (cells(SUPPORT_PREFIX.len()), cells(SUPPORT_TEXT.len()));
-  if cells(support) < inner.height && prefix + link_width <= inner.width {
-    let y = inner.y + cells(support);
-    hyperlink(buf, support_x + prefix, y, link_width, SUPPORT_URL);
+  if cells(support) < inner.height && cells(lines[support].width()) <= inner.width {
+    let (mut x, y) = (support_x, inner.y + cells(support));
+    for (part, url) in SUPPORT {
+      if !url.is_empty() {
+        hyperlink(buf, x, y, cells(part.len()), url);
+      }
+
+      x += cells(part.len());
+    }
   }
 }
 
@@ -154,39 +114,36 @@ mod tests {
   use ratatui::backend::TestBackend;
   use ratatui::style::Modifier;
 
-  use super::{Screen, render};
+  use super::render;
   use crate::tui::theme;
 
-  /// The help of `screen` in a `width` x `height` window, a string a row.
-  fn rows(screen: Screen, width: u16, height: u16) -> Vec<String> {
+  /// The help in a `width` x `height` window, a string a row.
+  fn rows(width: u16, height: u16) -> Vec<String> {
     let mut term = Terminal::new(TestBackend::new(width, height)).unwrap();
-    term.draw(|f| render(f, f.area(), screen)).unwrap();
+    term.draw(|f| render(f, f.area())).unwrap();
     let buf = term.backend().buffer();
     (0..height).map(|y| (0..width).map(|x| buf[(x, y)].symbol()).collect()).collect()
   }
 
   #[test]
-  fn the_keys_of_the_screen_come_first_then_those_under_it() {
-    let text = |screen| rows(screen, 80, 30).join("\n");
-    let procs = text(Screen::Procs);
-    assert!(procs.contains("╭─ processes ─") && procs.contains("─ esc close ─╯"), "{procs}");
-    let (filter, quit) =
-      (procs.find("/       filter").unwrap(), procs.find("q       quit").unwrap());
-    assert!(filter < quit);
-
-    let metrics = text(Screen::Metrics);
-    assert!(metrics.contains("╭─ macmon ─") && metrics.contains("q       quit"));
-    assert!(!metrics.contains("filter"));
-
-    let files = text(Screen::Files);
-    assert!(files.contains("╭─ open files ─") && files.contains("q       back to the processes"));
-    assert!(!files.contains("p       show / hide"));
+  fn one_help_the_ways_around_first_then_the_list_keys() {
+    let help = rows(80, 30).join("\n");
+    assert!(help.contains("╭─ help ─") && help.contains("─ ? back ─╯"), "{help}");
+    let at = |what: &str| help.find(what).unwrap_or_else(|| panic!("{what}"));
+    let order =
+      ["p        show / hide", "o        options: view", "m        the Mac", "│  process list"];
+    let order =
+      [&order[..], &["/        filter", "space    pause / resume", "Like macmon? "]].concat();
+    assert!(order.windows(2).all(|w| at(w[0]) < at(w[1])), "{help}");
+    for what in ["deselect", "quit", "j k", "update interval", "gauge", "processes,"] {
+      assert!(!help.contains(what), "{what}");
+    }
   }
 
   #[test]
   fn keys_are_cyan_and_what_they_do_plain() {
     let mut term = Terminal::new(TestBackend::new(80, 30)).unwrap();
-    term.draw(|f| render(f, f.area(), Screen::Procs)).unwrap();
+    term.draw(|f| render(f, f.area())).unwrap();
     let buf = term.backend().buffer();
     let rows: Vec<String> =
       (0..30).map(|y| (0..80).map(|x| buf[(x, y)].symbol()).collect()).collect();
@@ -199,18 +156,20 @@ mod tests {
     };
     let (key, plain) = ((theme::KEY, Modifier::empty()), (theme::TEXT, Modifier::empty()));
 
-    assert_eq!(style("quit", "q"), [key]);
-    assert_eq!(style("update interval", "- +"), [key; 3]);
-    assert_eq!(style("clear the selection", "esc"), [key; 3]);
-    assert_eq!(style("update interval", "update"), [plain; 6]);
+    assert_eq!(style("kill", "d"), [key]);
+    assert_eq!(style("sort by", "s S"), [key; 3]);
+    assert_eq!(style("open files", "enter i"), [key; 7]);
+    assert_eq!(style("sort by", "sort"), [plain; 4]);
   }
 
   #[test]
-  fn the_main_screen_help_fits_an_80_by_24_window() {
-    let rows = rows(Screen::Procs, 80, 24);
-    let top = rows.iter().position(|row| row.contains("╭─ processes")).unwrap();
-    let bottom = rows.iter().position(|row| row.contains("esc close")).unwrap();
-    assert!(rows[top + 1].trim_matches([' ', '│']).is_empty(), "a blank row under the title");
-    assert!(rows[bottom - 2].contains("Like macmon? Support it"), "{}", rows[bottom - 2]);
+  fn the_help_fits_80_by_24_and_66_by_20() {
+    for (width, height) in [(80, 24), (66, 20)] {
+      let rows = rows(width, height);
+      let top = rows.iter().position(|row| row.contains("╭─ help")).unwrap();
+      let bottom = rows.iter().position(|row| row.contains("? back")).unwrap();
+      assert!(rows[top + 1].trim_matches([' ', '│']).is_empty(), "a blank row under the title");
+      assert!(rows[bottom - 2].contains("Like macmon? "), "{}", rows[bottom - 2]);
+    }
   }
 }

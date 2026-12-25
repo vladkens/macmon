@@ -888,6 +888,8 @@ mod tests {
       cpu_power_w,
       gpu_power_w: 0.5,
       gpu_pct: 50.0,
+      disk_bps: Some(4096),
+      net_bps: Some(1024),
       started: None,
     };
     let procs = [proc(42, "llama-server", Some(1.25)), proc(7, "a\"b", None)];
@@ -914,6 +916,8 @@ mod tests {
     assert!(
       output.contains("macmon_process_gpu_power_watts{chip=\"\",pid=\"7\",name=\"a\\\"b\"} 0.5\n")
     );
+    // the DISK and NET columns of the TUI aren't exported
+    assert_eq!(output.matches("# TYPE").count(), 6, "{output}");
 
     // no power in a VM, as for the chip
     let vm = procs_to_prometheus(&procs, &SocInfo { vm: true, ..SocInfo::default() });

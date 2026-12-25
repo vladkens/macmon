@@ -10,6 +10,8 @@ use serde_json::{Map, Value};
 
 pub(crate) const TUI_MIN_MS: u32 = 100;
 pub(crate) const TUI_MAX_MS: u32 = 10_000;
+/// The intervals `-` and `+` step through, ms.
+const TUI_STEPS: [u32; 7] = [TUI_MIN_MS, 250, 500, 1000, 2000, 5000, TUI_MAX_MS];
 
 /// Look of the CPU cluster, GPU and RAM boxes (`v`). Saved under the names of released versions,
 /// so their configs keep the user's choice and they read ours.
@@ -41,6 +43,9 @@ pub enum ProcSort {
   Name,
   App,
   User,
+  /// Disk and network rates; released versions read them as bad values.
+  Disk,
+  Net,
 }
 
 /// Settings saved in `~/.config/macmon.json`. Unknown fields (`color` and `per_core_view` of
@@ -171,14 +176,22 @@ impl Config {
     self.save();
   }
 
+  /// The next shorter interval of `TUI_STEPS`.
   pub fn dec_interval(&mut self) {
-    let step = 250;
-    self.set_interval((self.interval().saturating_sub(step).div_ceil(step) * step).max(TUI_MIN_MS));
+    let msec = self.interval();
+    self.set_interval(TUI_STEPS.into_iter().rev().find(|&x| x < msec).unwrap_or(TUI_MIN_MS));
   }
 
+  /// The next longer interval of `TUI_STEPS`.
   pub fn inc_interval(&mut self) {
-    let step = 250;
-    self.set_interval((self.interval().saturating_add(step) / step * step).min(TUI_MAX_MS));
+    let msec = self.interval();
+    self.set_interval(TUI_STEPS.into_iter().find(|&x| x > msec).unwrap_or(TUI_MAX_MS));
+  }
+
+  /// The next longer interval of `TUI_STEPS`, after the longest the shortest.
+  pub fn cycle_interval(&mut self) {
+    let msec = self.interval();
+    self.set_interval(TUI_STEPS.into_iter().find(|&x| x > msec).unwrap_or(TUI_MIN_MS));
   }
 
   pub fn toggle_view_type(&mut self) {
@@ -348,14 +361,14 @@ mod tests {
     cfg.toggle_ratio_mode();
     assert_eq!(saved("ratio_mode"), "Active");
     cfg.inc_interval();
-    assert_eq!(saved("interval"), 1250);
+    assert_eq!(saved("interval"), 2000);
     cfg.set_proc_sort(ProcSort::Name, false);
     assert_eq!((saved("proc_sort"), saved("proc_sort_desc")), ("Name".into(), false.into()));
 
     // the next run starts where this one stopped
     let cfg = Config::load_from(Some(file.path()));
     assert_eq!((cfg.show_procs, cfg.view_type), (false, ViewType::Gauge));
-    assert_eq!((cfg.ratio_mode, cfg.interval), (RatioMode::Active, 1250));
+    assert_eq!((cfg.ratio_mode, cfg.interval), (RatioMode::Active, 2000));
     assert_eq!((cfg.proc_sort, cfg.proc_sort_desc), (ProcSort::Name, false));
   }
 
@@ -400,7 +413,7 @@ mod tests {
     let file = TempConfig::new("interval_from_the_command_line");
     let mut cfg = Config::load_from(Some(file.path()));
     cfg.inc_interval();
-    assert_eq!(file.saved()["interval"], 1250);
+    assert_eq!(file.saved()["interval"], 2000);
 
     // `-i 500`: used for this run, clamped like a saved value
     cfg.set_run_interval(10);
@@ -411,8 +424,8 @@ mod tests {
 
     // other settings save the interval of the file, not the one from `-i`
     cfg.toggle_ratio_mode();
-    assert_eq!((file.saved()["interval"].clone(), cfg.interval()), (1250.into(), 500));
-    assert_eq!(Config::load_from(Some(file.path())).interval(), 1250);
+    assert_eq!((file.saved()["interval"].clone(), cfg.interval()), (2000.into(), 500));
+    assert_eq!(Config::load_from(Some(file.path())).interval(), 2000);
 
     // `-` / `+` step from the interval in use and save it
     cfg.dec_interval();
@@ -425,5 +438,31 @@ mod tests {
     assert_eq!(Config::load_from(Some(file.path())).interval(), 100);
     cfg.inc_interval();
     assert_eq!((file.saved()["interval"].clone(), cfg.interval()), (250.into(), 250));
+  }
+
+  #[test]
+  fn the_interval_steps_through_a_ladder() {
+    let file = TempConfig::new("the_interval_steps_through_a_ladder");
+    let mut cfg = Config::load_from(Some(file.path()));
+    let mut seen = vec![];
+    for _ in 0..7 {
+      cfg.inc_interval();
+      seen.push(cfg.interval());
+    }
+
+    assert_eq!(seen, [2000, 5000, 10000, 10000, 10000, 10000, 10000]);
+
+    // a saved interval off the ladder steps to its neighbors
+    cfg.set_run_interval(1250);
+    cfg.dec_interval();
+    assert_eq!(cfg.interval(), 1000);
+    cfg.set_run_interval(1250);
+    cfg.inc_interval();
+    assert_eq!(cfg.interval(), 2000);
+    for _ in 0..6 {
+      cfg.dec_interval();
+    }
+
+    assert_eq!(cfg.interval(), 100);
   }
 }

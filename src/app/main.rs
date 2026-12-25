@@ -12,6 +12,7 @@ use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 mod config;
 mod fds;
 mod find_clpc;
+mod nettop;
 mod procs;
 mod query;
 mod serve;

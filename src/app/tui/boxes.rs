@@ -239,7 +239,7 @@ pub(super) fn join(items: impl IntoIterator<Item = Vec<Span<'static>>>) -> Vec<S
 }
 
 /// Milliseconds as seconds with up to two decimals: `0.25s`, `1s`, `10s`.
-fn seconds(msec: u32) -> String {
+pub(super) fn seconds(msec: u32) -> String {
   let secs = format!("{:.2}", f64::from(msec) / 1000.0);
   format!("{}s", secs.trim_end_matches('0').trim_end_matches('.'))
 }
@@ -250,6 +250,22 @@ fn padded(spans: Vec<Span<'static>>) -> Line<'static> {
   line.extend(spans);
   line.push(Span::raw(" "));
   Line::from(line)
+}
+
+/// `hints` that fit in `room` cells joined by ` | `: the one before the last two drops until they
+/// fit, so the last two (the interval or the way back, then `?`) and the first stay longest.
+pub(super) fn fit_hints(mut hints: Vec<Vec<Span<'static>>>, room: u16) -> Vec<Vec<Span<'static>>> {
+  let paused = usize::from(hints.first() == Some(&vec![theme::paused()]));
+  while hints.len() > paused + 1 {
+    let widths: Vec<u16> = hints.iter().map(|hint| spans_width(hint)).collect();
+    if fit_joined(room, &widths) == hints.len() {
+      break;
+    }
+
+    hints.remove(hints.len().saturating_sub(3).max(paused));
+  }
+
+  hints
 }
 
 /// Number of leading `items` (by width) that fit in `room` cells joined by ` | `, with a blank
@@ -269,7 +285,7 @@ fn fit_joined(room: u16, items: &[u16]) -> usize {
 }
 
 /// `spans` cut to `max` cells, ending with a dim `…` when cut (right after the last word kept).
-fn cut_spans(spans: Vec<Span<'static>>, max: usize) -> Vec<Span<'static>> {
+pub(super) fn cut_spans(spans: Vec<Span<'static>>, max: usize) -> Vec<Span<'static>> {
   if spans.iter().map(Span::width).sum::<usize>() <= max {
     return spans;
   }
@@ -302,6 +318,7 @@ pub(super) fn render_bottom_border(
   let y = area.bottom() - 1;
   let mut free = area.width.saturating_sub(4);
 
+  let hints = fit_hints(hints, free);
   let widths: Vec<u16> = hints.iter().map(|hint| spans_width(hint)).collect();
   let shown = fit_joined(free, &widths);
   if shown > 0 {
@@ -349,18 +366,26 @@ impl App {
     Span::styled(format!("{:.decimals$}%", load * 100.0), gradient(load))
   }
 
-  /// Key hints for the bottom border of the lowest box: `? | -/+ 1s` (the help lists the other
-  /// keys), `? | esc back` on the Mac page, or `enter keep | esc clear` while a filter is typed.
+  /// Key hints for the bottom border of the process list: `? | quit | processes | options | mac |
+  /// -/+ 1s`, as the released `? | quit | view | freq | -/+ 1000ms`, or `enter keep | esc cancel`
+  /// while a filter is typed; `m back | ?` on the Mac page. `fit_hints` fits them to the border.
   pub(super) fn footer_hints(&self) -> Vec<Vec<Span<'static>>> {
     if self.proc_view.typing() {
-      return vec![hint("enter", "keep"), hint("esc", "clear")];
+      return vec![hint("enter", "keep"), hint("esc", "cancel")];
     }
 
     if self.system {
-      return vec![hint("?", ""), hint("esc", "back")];
+      return vec![hint("m", "back"), hint("?", "")];
     }
 
-    vec![hint("?", ""), hint("-/+", seconds(self.cfg.interval()))]
+    // the popup has its own keys and takes every other
+    if self.kill.is_open() {
+      return vec![];
+    }
+
+    let procs = self.procs_fit.then(|| hint("p", "procs"));
+    let rest = [hint("o", "options"), hint("m", "mac"), hint("-/+", seconds(self.cfg.interval()))];
+    procs.into_iter().chain(rest).chain([hint("?", "")]).collect()
   }
 
   /// Metrics box: chip and version in the title, the metric boxes inside and the key hints on the
@@ -388,14 +413,30 @@ impl App {
       }
     }
 
-    let hints = if plan.proc.is_none() { self.footer_hints() } else { vec![] };
-    let end = render_bottom_border(f, area, hints, |_| vec![]);
+    // the lowest box: the key hints right, in what the rates leave with 2 cells before and between
+    let mut end = area.right().saturating_sub(2);
+    if plan.proc.is_none() {
+      let hints = self.footer_hints();
+      // both rates if the interval and `?` fit beside them, else net gives way; the other hints
+      // take what is left, `procs` the last to go
+      let rates: Vec<u16> =
+        self.io_parts().into_iter().flatten().map(|x| width_u16(&padded(x))).collect();
+      let last: u16 = hints.iter().rev().take(2).map(|hint| spans_width(hint)).sum::<u16>() + 5;
+      let room = |rates: &[u16]| {
+        let rates: u16 = rates.iter().sum();
+        area.width.saturating_sub(4 + rates + if rates > 0 { 4 } else { 0 })
+      };
+      let disk = &rates[..rates.len().min(1)];
+      let room = if room(&rates) >= last { room(&rates) } else { room(disk) };
+      end = render_bottom_border(f, area, fit_hints(hints, room.max(last)), |_| vec![]);
+    }
+
     self.render_io(f, area, end);
   }
 
-  /// Draws the disk and network rates over the bottom border of the metrics box `area`, `IO_GAP`
-  /// border cells apart: centered on a border of their own, from the left when the hints from cell
-  /// `end` share it, closer when tight; net is left out when even one cell doesn't fit.
+  /// Draws the disk and network rates centered over the bottom border of the metrics box `area`
+  /// left of `end`, `IO_GAP` border cells apart, closer when tight; net is left out when even one
+  /// cell doesn't fit.
   fn render_io(&self, f: &mut Frame, area: Rect, end: u16) {
     let room = end.saturating_sub(area.x + 2);
     let mut lines: Vec<_> = self.io_parts().into_iter().flatten().map(padded).collect();
@@ -409,9 +450,8 @@ impl App {
       return;
     }
 
-    let gap = if lines.len() > 1 { IO_GAP.min(room - width) } else { 0 };
-    let full = area.width.saturating_sub(4);
-    let mut x = area.x + 2 + if room < full { 0 } else { (full - width - gap) / 2 };
+    let gap = if lines.len() > 1 { IO_GAP.min((room - width) / 2) } else { 0 };
+    let mut x = area.x + 2 + (room - width - gap) / 2;
     for line in lines {
       let width = width_u16(&line);
       f.buffer_mut().set_line(x, area.bottom() - 1, &line, width);
@@ -702,7 +742,7 @@ mod tests {
   #[test]
   fn bottom_border_hints_come_first_then_the_text() {
     let draw = |width| {
-      let hints = vec![hint("?", "help"), hint("q", "quit")];
+      let hints = vec![hint("q", "quit"), hint("?", "help")];
       let power = |_: usize| vec![text("Power 6.60W"), dim(" (6.60, 6.60)")];
       let mut term = Terminal::new(TestBackend::new(width, 1)).unwrap();
       term
@@ -718,7 +758,7 @@ mod tests {
       (0..width).map(|x| buf[(x, 0)].symbol()).collect::<String>().replace(' ', "_")
     };
     let blank = |cells: usize| "_".repeat(cells);
-    let help = "_?_help_|_quit_";
+    let help = "_quit_|_?_help_";
 
     // the hints right-aligned, the text left, a border cell next to the corners
     assert_eq!(border(60), format!("___Power_6.60W_(6.60,_6.60)_{}{help}__", blank(15)));
@@ -727,16 +767,17 @@ mod tests {
     let buf = draw(60);
     let at = |x: u16| (buf[(x, 0)].fg, buf[(x, 0)].modifier);
     let cells_with = |style| (43..58).filter(|&x| at(x) == style).collect::<Vec<_>>();
-    assert_eq!(cells_with((theme::KEY, Modifier::empty())), [44, 53]);
-    assert_eq!(cells_with((theme::TEXT, Modifier::DIM)), [45, 46, 47, 48, 49, 54, 55, 56]);
-    assert_eq!(cells_with((theme::DIM, Modifier::empty())), [50, 51, 52]);
+    assert_eq!(cells_with((theme::KEY, Modifier::empty())), [44, 51]);
+    assert_eq!(cells_with((theme::TEXT, Modifier::DIM)), [45, 46, 47, 52, 53, 54, 55, 56]);
+    assert_eq!(cells_with((theme::DIM, Modifier::empty())), [48, 49, 50]);
     assert_eq!(theme::DIM, Color::DarkGray);
     assert!(buf.content.iter().all(|cell| Modifier::DIM.contains(cell.modifier)));
+
     // the text is cut with `…` in the room the hints leave, and left out with fewer than 8 cells
     assert_eq!(border(40), format!("___Power_6.60W_(6.60…__{help}__"));
     assert_eq!(border(30), format!("___Power_6…__{help}__"));
     assert_eq!(border(29), format!("{}{help}__", blank(12)));
-    // hints drop from the end, the first one stays as long as it fits
+    // hints drop from the start, the last one stays as long as it fits
     assert_eq!(border(19), format!("__{help}__"));
     assert_eq!(border(18), format!("{}_?_help___", blank(8)));
     assert_eq!(border(12), "___?_help___");

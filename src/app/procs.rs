@@ -1,4 +1,4 @@
-//! Per-process resource usage (CPU, memory, energy).
+//! Per-process resource usage (CPU, memory, energy, disk).
 //!
 //! libproc reads the current user's processes. Other users' processes come from `/bin/ps`, which
 //! has CPU time and RSS but no energy counter and costs more than the rest, so it runs less often
@@ -159,6 +159,12 @@ pub struct ProcInfo {
   pub gpu_power_w: f32,
   /// Share of the interval the GPU spent on the process, 0..=100.
   pub gpu_pct: f32,
+  /// Bytes read from and written to disk per second; `None` when it isn't readable: other users'
+  /// processes.
+  pub disk_bps: Option<u64>,
+  /// Bytes received and sent over the network per second; `None` without a reading: only the TUI
+  /// reads it, from `nettop`.
+  pub net_bps: Option<u64>,
   /// Start time in seconds and microseconds, tells the process from a later one with the same
   /// pid; `None` for other users' processes (`ps` has no exact start time).
   pub started: Option<(u64, u64)>,
@@ -185,6 +191,8 @@ struct Counters {
   energy_nj: Option<u64>,
   /// GPU time of the process' GPU clients, None without clients.
   gpu_ns: Option<u64>,
+  /// Bytes read from and written to disk, None in `ps` rows.
+  disk_bytes: Option<u64>,
 }
 
 /// Process state read from libproc or `ps`, before rates are computed.
@@ -216,6 +224,7 @@ struct Usage {
   gpu_pct: f32,
   /// GPU time in the interval.
   gpu_ns: u64,
+  disk_bps: Option<u64>,
 }
 
 /// GPU time between two snapshots. Missing time on either side (no GPU clients, unreadable
@@ -248,7 +257,9 @@ fn gpu_share(gpu_w: f32, gpu_ns: u64, total_ns: u64) -> f32 {
 /// Rates between two snapshots taken `elapsed_ns` apart. A first sample, a reused pid (different
 /// start time) or a counter going backwards reads as idle instead of a spike.
 fn usage(prev: Option<&Counters>, cur: &Counters, elapsed_ns: u64) -> Usage {
-  let idle = Usage { cpu_pct: 0.0, power_w: cur.energy_nj.map(|_| 0.0), gpu_pct: 0.0, gpu_ns: 0 };
+  let disk_bps = cur.disk_bytes.map(|_| 0);
+  let idle =
+    Usage { cpu_pct: 0.0, power_w: cur.energy_nj.map(|_| 0.0), gpu_pct: 0.0, gpu_ns: 0, disk_bps };
   let Some(prev) = prev else { return idle };
   if elapsed_ns == 0 || prev.start != cur.start || cur.cpu_ns < prev.cpu_ns {
     return idle;
@@ -264,11 +275,14 @@ fn usage(prev: Option<&Counters>, cur: &Counters, elapsed_ns: u64) -> Usage {
   let gpu_ns = gpu_ns(prev.gpu_ns, cur.gpu_ns);
   let gpu_pct = gpu_pct(gpu_ns, elapsed_ns);
   let elapsed_ns = elapsed_ns as f64;
+  // a counter going backwards reads as idle
+  let disk = cur.disk_bytes.map(|cur| cur.saturating_sub(prev.disk_bytes.unwrap_or(cur)));
   Usage {
     cpu_pct: ((cur.cpu_ns - prev.cpu_ns) as f64 / elapsed_ns * 100.0) as f32,
     power_w: energy_nj.map(|nj| (nj as f64 / elapsed_ns) as f32), // nJ per ns = W
     gpu_pct,
     gpu_ns,
+    disk_bps: disk.map(|bytes| (bytes as f64 * 1e9 / elapsed_ns) as u64),
   }
 }
 
@@ -383,6 +397,7 @@ fn read_libproc(
     cpu_ns: ticks_to_ns(ru.ri_user_time + ru.ri_system_time, numer, denom),
     energy_nj: (flavor == RUSAGE_INFO_V6).then_some(ru.ri_energy_nj),
     gpu_ns: None,
+    disk_bytes: Some(ru.ri_diskio_bytesread.saturating_add(ru.ri_diskio_byteswritten)),
   };
   let raw = |uid, comm, fallback, path, started| Raw {
     pid,
@@ -906,6 +921,8 @@ impl ProcSampler {
         cpu_power_w: rates.power_w,
         gpu_power_w: 0.0,
         gpu_pct: rates.gpu_pct,
+        disk_bps: rates.disk_bps,
+        net_bps: None,
         started: raw.started,
       });
       gpu_ns.push(rates.gpu_ns);
@@ -966,7 +983,9 @@ mod tests {
   fn cpu_and_power_rates() {
     // one busy core is 100 %, as in Activity Monitor; nJ per ns is W
     let busy = usage(Some(&counters(5 * SEC, Some(SEC))), &counters(6 * SEC, Some(2 * SEC)), SEC);
-    assert_eq!(busy, Usage { cpu_pct: 100.0, power_w: Some(1.0), gpu_pct: 0.0, gpu_ns: 0 });
+    let expected =
+      Usage { cpu_pct: 100.0, power_w: Some(1.0), gpu_pct: 0.0, gpu_ns: 0, disk_bps: None };
+    assert_eq!(busy, expected);
     let two_cores = usage(Some(&counters(0, Some(0))), &counters(SEC, Some(SEC)), SEC / 2);
     assert_eq!((two_cores.cpu_pct, two_cores.power_w), (200.0, Some(2.0)));
     assert_eq!(usage(Some(&counters(0, None)), &counters(SEC, None), SEC).power_w, None);
@@ -975,13 +994,29 @@ mod tests {
 
     // a first sample, a reused pid (another start time), a counter going backwards or no time
     // passed: idle instead of a spike
-    let idle = Usage { cpu_pct: 0.0, power_w: Some(0.0), gpu_pct: 0.0, gpu_ns: 0 };
+    let idle = Usage { cpu_pct: 0.0, power_w: Some(0.0), gpu_pct: 0.0, gpu_ns: 0, disk_bps: None };
     let cur = counters(100 * SEC, Some(100 * SEC));
     assert_eq!(usage(None, &cur, SEC), idle);
     assert_eq!(usage(Some(&counters(0, Some(0))), &Counters { start: 43, ..cur }, SEC), idle);
     assert_eq!(usage(Some(&counters(200 * SEC, Some(0))), &cur, SEC), idle);
     assert_eq!(usage(Some(&counters(0, Some(200 * SEC))), &cur, SEC), idle);
     assert_eq!(usage(Some(&counters(0, Some(0))), &cur, 0), idle);
+  }
+
+  #[test]
+  fn disk_rates() {
+    let disk = |cpu_ns, bytes| Counters { disk_bytes: bytes, ..counters(cpu_ns, None) };
+    let rate = |prev, cur, elapsed_ns| usage(Some(&prev), &cur, elapsed_ns).disk_bps;
+    // read + written bytes per second over the interval
+    assert_eq!(rate(disk(0, Some(1000)), disk(SEC, Some(5000)), SEC / 2), Some(8000));
+    // no counter (a `ps` row): no reading; a counter showing up or going backwards reads zero
+    assert_eq!(rate(disk(0, None), disk(SEC, None), SEC), None);
+    assert_eq!(rate(disk(0, None), disk(SEC, Some(9000)), SEC), Some(0));
+    assert_eq!(rate(disk(0, Some(9000)), disk(SEC, Some(10)), SEC), Some(0));
+    // a first sample or a reused pid: idle, with a reading
+    assert_eq!(usage(None, &disk(SEC, Some(9000)), SEC).disk_bps, Some(0));
+    let reused = Counters { start: 43, ..disk(SEC, Some(9000)) };
+    assert_eq!(rate(disk(0, Some(0)), reused, SEC), Some(0));
   }
 
   #[test]
