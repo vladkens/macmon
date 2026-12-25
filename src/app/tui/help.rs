@@ -28,7 +28,7 @@ const LIST: &[Key] = &[
   ("enter i", "open files and sockets"),
   ("e", "show in Finder"),
   ("c", "copy the path"),
-  ("d", "kill"),
+  ("k", "kill"),
   ("s S", "sort by the next column, reverse"),
   ("space", "pause / resume"),
 ];
@@ -156,7 +156,7 @@ mod tests {
     };
     let (key, plain) = ((theme::KEY, Modifier::empty()), (theme::TEXT, Modifier::empty()));
 
-    assert_eq!(style("kill", "d"), [key]);
+    assert_eq!(style("kill", "k"), [key]);
     assert_eq!(style("sort by", "s S"), [key; 3]);
     assert_eq!(style("open files", "enter i"), [key; 7]);
     assert_eq!(style("sort by", "sort"), [plain; 4]);

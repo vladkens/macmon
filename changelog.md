@@ -1,3 +1,22 @@
+## v0.13.0 – 2026-12-25
+
+### Features
+
+- Added DISK and NET columns to the process list: what each process reads and writes on disk and receives and sends over the network each second; NET covers every process, root's too (#163, #164)
+- Added an options page: `o` sets the view, the refresh interval, the process list and its columns in one place, in place of the column picker (#163)
+- Added a Mac page on `m`: the model, macOS, disk space, uptime, the chip, battery wear, the charge and the adapter (#161)
+- Added the disk and network rates to the bottom border of the metrics box, colored by load (#161, #162)
+- Added battery wear, wired and compressed memory, disk space and the adapter's rating to JSON, Prometheus and `macmon debug` (#160, #161)
+
+### Improvements
+
+- `p`, `o` and `m` now go to the list, the options and the Mac page from every screen, and a screen closes with the key that opened it (#163)
+- Replaced the long key list with one short help, and the bottom hints with `procs | options | mac | -/+ 1s | ?` (#161, #162, #163)
+
+**Full Changelog**: https://github.com/vladkens/macmon/compare/v0.12.3...v0.13.0
+
+---
+
 ## v0.12.3 – 2026-12-16
 
 ### Features

@@ -1,4 +1,4 @@
-//! Killing the selected process (`d`) from a popup: Terminate (SIGTERM), Force kill (SIGKILL) or
+//! Killing the selected process (`k`) from a popup: Terminate (SIGTERM), Force kill (SIGKILL) or
 //! Cancel. Only the sampled process gets a signal: a `ps` row (no sampled start time) gets none,
 //! and the start time is read again right before `kill()`; macOS has no identity-bound kill.
 
@@ -112,7 +112,7 @@ struct Popup {
   rects: Vec<Rect>,
 }
 
-/// The kill popup (`d`) with the system calls it goes through.
+/// The kill popup (`k`) with the system calls it goes through.
 #[derive(Debug)]
 pub(super) struct Kill {
   /// Shared with the info overlay and `e`, which `App` hands them to.
@@ -201,7 +201,7 @@ impl Kill {
   fn press(&mut self, i: Option<usize>) {
     let (Some(popup), Some(i)) = (self.popup.as_mut(), i) else { return };
     let (&Ok(started), Some(sig)) = (&popup.state, CHOICES[i].1) else { return self.close() };
-    // read again right before `kill()`: a pid reused since `d` gets no signal
+    // read again right before `kill()`: a pid reused since `k` gets no signal
     let same = self.sys.identity(popup.proc.pid) == Some(started);
     let sent = if same { self.sys.signal(popup.proc.pid, sig) } else { Err(libc::ESRCH) };
     match sent {
@@ -392,7 +392,7 @@ pub(super) mod tests {
     let own = std::process::id() as i32;
     let sampled = Some((631, 0));
 
-    // the pid, 631 at `d` (`None`: exited), its sampled start time, the error
+    // the pid, 631 at `k` (`None`: exited), its sampled start time, the error
     let cases = [
       (0, None, sampled, "Won't kill pid 0"),
       (-1, None, sampled, "Won't kill pid -1"),
