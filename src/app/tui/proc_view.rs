@@ -1194,6 +1194,10 @@ impl App {
   /// Header row and process rows in `inner`, or "collecting…" until the first sample. Returns the
   /// header cells of the columns and the area of the process rows.
   fn render_proc_table(&mut self, f: &mut Frame, inner: Rect) -> (Vec<(ProcSort, Rect)>, Rect) {
+    // the network rates are sampled while NET is on screen, already before the first list
+    let net = self.proc_view.fits(inner.width + 2, ProcSort::Net);
+    self.procs_shown.set_net(net);
+
     if self.proc_view.procs().is_none() {
       let row = inner.centered_vertically(Constraint::Length(1));
       f.render_widget(Line::from(dim("collecting…")).centered(), row);

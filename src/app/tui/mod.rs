@@ -201,6 +201,8 @@ struct Showing {
   on: bool,
   /// Times the panel was shown: the number of the current showing while `on`.
   count: u64,
+  /// The list on screen has the NET column, so its rates are worth a nettop.
+  net: bool,
 }
 
 impl ProcsShown {
@@ -213,9 +215,19 @@ impl ProcsShown {
   fn set(&self, on: bool) {
     let mut state = self.state.lock().unwrap();
     if state.on != on {
-      *state = Showing { on, count: state.count + u64::from(on) };
+      *state = Showing { on, count: state.count + u64::from(on), net: false };
       self.changed.notify_all();
     }
+  }
+
+  /// Whether the list on screen has the NET column; the sampler follows it on its next sample.
+  fn set_net(&self, net: bool) {
+    let mut state = self.state.lock().unwrap();
+    state.net = state.on && net;
+  }
+
+  fn net(&self) -> bool {
+    self.state.lock().unwrap().net
   }
 
   /// Sets the interval in `msec`; a change wakes the sampling thread. Under the lock of the
@@ -266,10 +278,11 @@ fn run_sampler_thread(tx: mpsc::Sender<Event>, msec: Arc<RwLock<u32>>, shown: Ar
       let mut interval = *msec.read().unwrap();
       let mut last_tick = Instant::now();
       let mut tick = last_tick + Duration::from_millis(100);
-      // the showing, its sampler and the start of its last sample, and the nettop of the showing
-      // for the network rates
+      // the showing, its sampler and the start of its last sample, and the nettop for the
+      // network rates, run only while the NET column is on screen (`net_on`, also when it
+      // couldn't start, so it isn't tried on every tick)
       let mut procs: Option<(u64, ProcSampler, Instant)> = None;
-      let mut net: Option<NetTop> = None;
+      let (mut net, mut net_on): (Option<NetTop>, bool) = (None, false);
       // GPU energy (J) and time (s) of the metrics since the last process sample, for its GPU
       // power, and when the last metrics were taken: their window ends there
       let (mut gpu_joules, mut gpu_secs, mut metrics_at) = (0.0, 0.0, Instant::now());
@@ -280,7 +293,7 @@ fn run_sampler_thread(tx: mpsc::Sender<Event>, msec: Arc<RwLock<u32>>, shown: Ar
         if now_showing != showing {
           match now_showing {
             // the panel was hidden: stop sampling processes
-            None => (procs, net) = (None, None),
+            None => (procs, net, net_on) = (None, None, false),
             // the panel was shown (or hidden and shown again): the metrics up to now, so the GPU
             // power of the first list covers its own window; a new sampler and its baseline,
             // which has no rates yet, and the first list `PROCS_MIN_GAP` later
@@ -296,7 +309,6 @@ fn run_sampler_thread(tx: mpsc::Sender<Event>, msec: Arc<RwLock<u32>>, shown: Ar
               let (started, mut sampler) = (Instant::now(), ProcSampler::new());
               sampler.sample(0.0);
               procs = Some((showing, sampler, started));
-              net = NetTop::start();
               (gpu_joules, gpu_secs) = (0.0, 0.0);
               tick = started + PROCS_MIN_GAP;
             }
@@ -320,6 +332,11 @@ fn run_sampler_thread(tx: mpsc::Sender<Event>, msec: Arc<RwLock<u32>>, shown: Ar
         gpu_joules += metrics.gpu_power as f64 * secs;
         gpu_secs += secs;
         metrics_at = now;
+
+        if procs.is_some() && shown.net() != net_on {
+          net_on = !net_on;
+          net = net_on.then(NetTop::start).flatten();
+        }
 
         let list = match &mut procs {
           Some((showing, sampler, last)) if procs_due(*last, tick) => {
@@ -2679,6 +2696,30 @@ mod tests {
 
       assert_eq!(joined, (1..=12).filter(|n| n % every == 0).collect::<Vec<_>>(), "{msec}");
     }
+  }
+
+  #[test]
+  fn network_is_sampled_only_while_net_is_on_screen() {
+    // wide: NET shown; narrow: dropped first; hidden in the options; sorted by while hidden
+    let mut app = with_procs(test_app(), varied_procs());
+    render_buffer(&mut app, 160, 40);
+    assert!(app.procs_shown.net());
+    render_buffer(&mut app, 80, 40);
+    assert!(!app.procs_shown.net());
+
+    app.proc_view.columns.retain(|c| *c != ProcSort::Net);
+    render_buffer(&mut app, 160, 40);
+    assert!(!app.procs_shown.net());
+    app.proc_view.sort = ProcSort::Net;
+    render_buffer(&mut app, 160, 40);
+    assert!(app.procs_shown.net());
+
+    // the list hidden or shown again: off until it is drawn with NET
+    assert!(app.handle_key(key('p')).is_continue());
+    render_buffer(&mut app, 160, 40);
+    assert!(!app.procs_shown.net());
+    app.procs_shown.set_net(true);
+    assert!(!app.procs_shown.net());
   }
 
   #[test]
