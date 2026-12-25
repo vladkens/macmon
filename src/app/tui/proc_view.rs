@@ -417,16 +417,10 @@ fn byte_at(text: &str, at: usize) -> usize {
   text.char_indices().nth(at).map_or(text.len(), |(i, _)| i)
 }
 
-/// `code` for navigation: `k` `j` are ↑ ↓ and `g` `G` the first and last row, but letters while a
-/// filter is typed, when Home and End move the cursor.
+/// `code` for navigation: none while a filter is typed, when Home and End move the cursor.
 pub(super) fn nav_code(code: KeyCode, typing: bool) -> KeyCode {
   match code {
     KeyCode::Home | KeyCode::End if typing => KeyCode::Null,
-    _ if typing => code,
-    KeyCode::Char('k') => KeyCode::Up,
-    KeyCode::Char('j') => KeyCode::Down,
-    KeyCode::Char('g') => KeyCode::Home,
-    KeyCode::Char('G') => KeyCode::End,
     _ => code,
   }
 }
@@ -1153,7 +1147,7 @@ impl ProcView {
     let cursor = self.typing.then_some(self.cursor);
     let titles = filter_titles(name, &self.filter, cursor, self.filter_enabled, width);
     let actions =
-      || join([hint("i", "info"), hint("e", "finder"), hint("c", "copy"), hint("d", "kill")]);
+      || join([hint("i", "info"), hint("e", "finder"), hint("c", "copy"), hint("k", "kill")]);
     match self.typing {
       true => titles,
       false if self.selected().is_some_and(|p| self.exited(p)) => {
@@ -2258,12 +2252,12 @@ mod tests {
   }
 
   #[test]
-  fn j_k_g_and_g_move_like_the_arrows_but_are_letters_while_typing() {
+  fn vim_letters_dont_move_and_are_text_while_typing() {
     let mut view = view(); // [4410, 631, 2301, 1, 77]
     view.fit(5);
-    for (c, pid) in [('j', 4410), ('j', 631), ('G', 77), ('j', 4410), ('k', 77), ('g', 4410)] {
-      assert!(press(&mut view, KeyCode::Char(c)), "{c}");
-      assert_eq!(view.selected_pid(), Some(pid), "{c}");
+    for c in ['j', 'k', 'g', 'G'] {
+      assert!(!press(&mut view, KeyCode::Char(c)), "{c}");
+      assert_eq!(view.selected_pid(), None, "{c}");
     }
 
     assert!(press(&mut view, KeyCode::Char('/')));

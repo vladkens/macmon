@@ -75,11 +75,7 @@ impl App {
   /// keys of the settings work as on the main screen, Esc and `o` go back.
   pub(super) fn options_key(&mut self, code: KeyCode) {
     let Some(options) = &mut self.options else { return };
-    let code = match code {
-      KeyCode::Char('h') => KeyCode::Left,
-      KeyCode::Char('l') => KeyCode::Right,
-      code => nav_code(code, false),
-    };
+    let code = nav_code(code, false);
 
     let (block, line) = line_of(options.at);
     if let KeyCode::Tab | KeyCode::BackTab = code {
@@ -325,7 +321,7 @@ mod tests {
 
     // it takes every key but those of the settings, `m` and `?`: no sort, filter or files
     assert!(app.handle_key(key('o')).is_continue() && press(&mut app, KeyCode::Down).is_continue());
-    for c in ['s', '/', 'i', 'd', 'x'] {
+    for c in ['s', '/', 'i', 'k', 'x'] {
       assert!(app.handle_key(key(c)).is_continue(), "{c}");
     }
 
@@ -357,7 +353,7 @@ mod tests {
 
     // `processes` changes only its word: the page stays where it is until Esc
     for _ in 0..3 {
-      assert!(app.handle_key(key('j')).is_continue());
+      assert!(press(&mut app, KeyCode::Down).is_continue());
     }
 
     assert!(press(&mut app, KeyCode::Char(' ')).is_continue());
@@ -381,25 +377,21 @@ mod tests {
       // in the settings
       (KeyCode::Up, 3),
       (KeyCode::Down, 0),
-      (KeyCode::Char('k'), 3),
-      (KeyCode::Char('j'), 0),
-      (KeyCode::Char('G'), 3),
-      (KeyCode::Char('g'), 0),
       (KeyCode::End, 3),
       (KeyCode::Home, 0),
       (KeyCode::PageDown, 3),
       (KeyCode::PageUp, 0),
       // Tab to where the cursor was in the other block, APP at first
-      (KeyCode::Char('k'), 3),
+      (KeyCode::Up, 3),
       (KeyCode::Tab, 4),
-      (KeyCode::Char('G'), 12),
+      (KeyCode::End, 12),
       (KeyCode::Down, 4),
       (KeyCode::Up, 12),
       (KeyCode::BackTab, 3),
       (KeyCode::Tab, 12),
-      (KeyCode::Char('g'), 4),
+      (KeyCode::Home, 4),
       (KeyCode::BackTab, 3),
-      (KeyCode::Char('g'), 0),
+      (KeyCode::Home, 0),
     ];
     for (code, row) in moves {
       assert!(press(&mut app, code).is_continue());
@@ -445,11 +437,11 @@ mod tests {
     );
     assert_eq!(file.saved()["view_type"], "Sparkline");
 
-    // usage: the arrows and `h` / `l` switch it either way, and nothing else on the page moves
-    assert!(app.handle_key(key('j')).is_continue());
+    // usage: the arrows switch it either way, and nothing else on the page moves
+    assert!(press(&mut app, KeyCode::Down).is_continue());
     let before = page(&mut app, 80, 24).2;
     for (code, mode) in
-      [(KeyCode::Right, "Active"), (KeyCode::Char('h'), "Scaled"), (KeyCode::Left, "Active")]
+      [(KeyCode::Right, "Active"), (KeyCode::Left, "Scaled"), (KeyCode::Right, "Active")]
     {
       assert!(press(&mut app, code).is_continue());
       assert_eq!(file.saved()["ratio_mode"], mode, "{code:?}");
@@ -463,7 +455,7 @@ mod tests {
     assert!(after.iter().zip(&before).enumerate().all(|(i, (a, b))| i == 4 || i == 13 || a == b));
 
     // interval: Space, Enter and a click go round the steps of `-` `+`; the arrows stop at the ends
-    assert!(app.handle_key(key('j')).is_continue());
+    assert!(press(&mut app, KeyCode::Down).is_continue());
     let steps = [
       (KeyCode::Char(' '), 2000),
       (KeyCode::Enter, 5000),
@@ -471,8 +463,8 @@ mod tests {
       (KeyCode::Right, 10000),
       (KeyCode::Char(' '), 100),
       (KeyCode::Left, 100),
-      (KeyCode::Char('l'), 250),
-      (KeyCode::Char('h'), 100),
+      (KeyCode::Right, 250),
+      (KeyCode::Left, 100),
     ];
     for (code, msec) in steps {
       assert!(press(&mut app, code).is_continue());
@@ -488,7 +480,8 @@ mod tests {
 
     // processes: only the word changes on the page
     assert!(
-      app.handle_key(key('j')).is_continue() && press(&mut app, KeyCode::Char(' ')).is_continue()
+      press(&mut app, KeyCode::Down).is_continue()
+        && press(&mut app, KeyCode::Char(' ')).is_continue()
     );
     assert_eq!(file.saved()["show_procs"], false);
     assert!(line(&mut app, 6).contains("processes  hidden "));
@@ -591,7 +584,9 @@ mod tests {
     assert_eq!(buf[(x_of(&rows[y], "needs"), top + y as u16)].fg, Color::Yellow);
 
     // without USER the list has room for TIME again; a hidden column reads what it shows
-    assert!(press(&mut app, KeyCode::Tab).is_continue() && app.handle_key(key('j')).is_continue());
+    assert!(
+      press(&mut app, KeyCode::Tab).is_continue() && press(&mut app, KeyCode::Down).is_continue()
+    );
     assert!(press(&mut app, KeyCode::Char(' ')).is_continue());
     assert_eq!(missing(&mut app, 66), ["DISK", "NET"]);
     assert!(page(&mut app, 66, 20).2.iter().any(|r| r.contains("  USER   owner of the process")));
@@ -636,7 +631,9 @@ mod tests {
     let (_, top, rows) = page(&mut app, 80, 16);
     assert_eq!(top, 8);
     assert!(rows[2].contains("view") && rows[2].ends_with('↑') && rows[6].ends_with('↓'));
-    assert!(press(&mut app, KeyCode::Tab).is_continue() && app.handle_key(key('G')).is_continue());
+    assert!(
+      press(&mut app, KeyCode::Tab).is_continue() && press(&mut app, KeyCode::End).is_continue()
+    );
     let rows = page(&mut app, 80, 16).2;
     assert!(rows[2].contains("view") && rows[2].contains("MEM"), "{rows:#?}");
     assert!(rows[5].contains("processes") && rows[6].contains("NET"), "{rows:#?}");
@@ -648,7 +645,7 @@ mod tests {
       assert!(rows[2].contains("MEM") && rows[6].contains("NET"), "{rows:#?}");
     }
 
-    assert!(app.handle_key(key('g')).is_continue() && at(&app) == 4);
+    assert!(press(&mut app, KeyCode::Home).is_continue() && at(&app) == 4);
     assert!(page(&mut app, 80, 16).2[2].contains("APP"));
 
     // 80x12, no room for the list: the page takes the screen, and `processes` can't change
@@ -658,7 +655,7 @@ mod tests {
     assert_eq!(buf[(x_of(&rows[5], "no room"), 5)].fg, Color::Yellow);
     assert!(press(&mut app, KeyCode::Tab).is_continue());
     for _ in 0..3 {
-      assert!(app.handle_key(key('j')).is_continue());
+      assert!(press(&mut app, KeyCode::Down).is_continue());
     }
 
     assert!(press(&mut app, KeyCode::Char(' ')).is_continue() && app.cfg.show_procs);
