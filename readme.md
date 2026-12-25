@@ -87,7 +87,7 @@ Run `macmon` without a subcommand to open the terminal UI: the metric boxes on t
 
 POWER in the process list is the CPU power of a process plus its share of the GPU power, which macmon splits between processes by their GPU time. The share is an estimate, as good as the GPU time macOS records: under very long GPU jobs, such as `macmon stress gpu`, most of it goes to WindowServer. Other users' processes show `-`: their CPU energy isn't readable without root.
 
-DISK and NET are the bytes a process reads and writes on disk and receives and sends over the network each second. Other users' processes show `-` under DISK, as their disk counters need root. NET covers every process, without loopback traffic, and comes from `nettop`, which macmon runs while the list is on screen.
+DISK and NET are the bytes a process reads and writes on disk and receives and sends over the network each second. Other users' processes show `-` under DISK, as their disk counters need root. NET covers every process, without loopback traffic, and comes from `nettop`, which macmon runs only while the NET column is on screen.
 
 When the TUI runs as root, preference changes apply only to that session and are not saved. Run without `sudo` to persist settings.
 
