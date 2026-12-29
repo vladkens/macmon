@@ -1,5 +1,6 @@
 //! The info overlay (`i`): the executable, command line, working directory, open files and sockets
-//! of the selected process, under a line counting the descriptors; `e` reveals one.
+//! of the selected process, under a line summing it up and one counting the descriptors; `e`
+//! reveals one.
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, MouseEvent, MouseEventKind};
@@ -10,10 +11,12 @@ use ratatui::widgets::Clear;
 use super::boxes::{
   Titles, draw_box, draw_divider, draw_scrollbar, hint, join, render_bottom_border, title_text_room,
 };
-use super::kill::{ProcSys, failure};
+use super::kill::{Details, ProcSys, failure};
 use super::proc_view::{
-  ELLIPSIS, Filter, cut_middle, filter_title, nav_code, scroll_offset, step, type_filter,
+  ELLIPSIS, Filter, cut_middle, filter_title, format_mem, nav_code, scroll_offset, step,
+  type_filter,
 };
+use super::system::format_uptime;
 use super::theme::{self, faint, heading, text};
 use crate::fds::{Kind, OpenFile};
 use crate::procs::ProcInfo;
@@ -27,6 +30,8 @@ const COUNTS: [(Kind, &str); 9] = [
 ];
 /// Fewest inner rows with the counts line; with fewer the list takes its row.
 const COUNTS_MIN_HEIGHT: u16 = 8;
+/// Fewest inner rows with the summary line too, so the list keeps its rows.
+const SUMMARY_MIN_HEIGHT: u16 = COUNTS_MIN_HEIGHT + 1;
 /// The type and mode columns with their blank cells: ` file  rw  `.
 const COLUMNS: usize = 11;
 
@@ -83,11 +88,27 @@ fn cut_path(path: &str, max: usize) -> String {
   cut_middle(path, max)
 }
 
+/// `<value> <label>` pairs, the values plain and the labels faint, in `width` cells: those that
+/// don't fit drop from the end.
+fn pairs(pairs: impl Iterator<Item = (String, &'static str)>, width: usize) -> Line<'static> {
+  let (mut spans, mut used) = (vec![Span::raw(" ")], 2); // a blank cell at both borders
+  for (i, (value, label)) in pairs.enumerate() {
+    let value = if i == 0 { value } else { format!("  {value}") };
+    used += Span::raw(&value).width() + 1 + label.len();
+    if used > width {
+      break;
+    }
+    spans.extend([text(value), faint(format!(" {label}"))]);
+  }
+  Line::from(spans)
+}
+
 /// The info overlay of one process: its files (or why they can't be read), filter and selection.
 #[derive(Debug)]
 pub(super) struct Info {
   proc: ProcInfo,
   files: Result<Vec<OpenFile>, String>,
+  details: Option<Details>,
   filter: String,
   /// The filter when `/` started the input, which Esc puts back.
   before: String,
@@ -117,6 +138,7 @@ impl Info {
     let mut info = Self {
       proc,
       files,
+      details: None,
       filter,
       before: String::new(),
       filter_enabled: true,
@@ -133,10 +155,11 @@ impl Info {
     info
   }
 
-  /// Reads the files again. A pid reused since the sample (another start time) reads as exited, a
-  /// `ps` row (no start time) as not permitted, as kill takes them.
+  /// Reads the files and details again. A pid reused since the sample (another start time) reads as
+  /// exited, a `ps` row (no start time) as not permitted, as kill takes them.
   pub(super) fn refresh(&mut self, sys: &dyn ProcSys) {
     let (pid, started) = (self.proc.pid, self.proc.started);
+    self.details = sys.details(pid);
     let files = sys.open_files(pid).and_then(|files| {
       let started = started.ok_or(libc::EPERM)?;
       if sys.identity(pid) == Some(started) { Ok(files) } else { Err(libc::ESRCH) }
@@ -145,12 +168,12 @@ impl Info {
     self.follow();
   }
 
-  /// Takes the name and path of its process from a new sample: an `exec` keeps the pid and the
-  /// start time. A process gone from the sample keeps them; its files tell it exited.
+  /// Takes its process from a new sample, with another name and path after an `exec`, which keeps
+  /// the pid and the start time. A process gone from the sample stays; its files tell it exited.
   pub(super) fn update_proc(&mut self, procs: &[ProcInfo]) {
     let same = |p: &&ProcInfo| (p.pid, p.started) == (self.proc.pid, self.proc.started);
     if let Some(proc) = procs.iter().find(same) {
-      (self.proc.name, self.proc.path) = (proc.name.clone(), proc.path.clone());
+      self.proc = proc.clone();
     }
   }
 
@@ -277,6 +300,21 @@ impl Info {
     self.select(index);
   }
 
+  /// `12.3% cpu  512M mem  0.34W power  12 threads  3h 05m up  launchd 1 parent` in `width` cells,
+  /// without what has no reading.
+  fn summary(&self, width: usize) -> Line<'static> {
+    let (proc, details) = (&self.proc, self.details.as_ref());
+    let values = [
+      (Some(format!("{:.1}%", proc.cpu_pct)), "cpu"),
+      (Some(format_mem(proc.mem_bytes)), "mem"),
+      (proc.power_w().map(|watts| format!("{watts:.2}W")), "power"),
+      (details.map(|d| d.threads.to_string()), "threads"),
+      (details.map(|d| format_uptime(d.uptime)), "up"),
+      (details.and_then(|d| d.parent.clone()), "parent"),
+    ];
+    pairs(values.into_iter().filter_map(|(value, label)| Some((value?, label))), width)
+  }
+
   /// `116 fds  8 files  3 dev …` in `width` cells: the descriptors (`shown/total` with a filter,
   /// shown being those behind `rows`), then the count of each kind of them; pairs that don't fit
   /// drop from the end.
@@ -290,17 +328,7 @@ impl Info {
     let kinds =
       COUNTS.iter().map(|&(kind, label)| (fds.iter().filter(|f| f.kind == kind).count(), label));
     let kinds = kinds.filter(|&(n, _)| n > 0).map(|(n, label)| (n.to_string(), label));
-
-    let (mut spans, mut used) = (vec![Span::raw(" ")], 2); // a blank cell at both borders
-    for (i, (n, label)) in std::iter::once((total, "fds")).chain(kinds).enumerate() {
-      let n = if i == 0 { n } else { format!("  {n}") };
-      used += n.len() + 1 + label.len();
-      if used > width {
-        break;
-      }
-      spans.extend([text(n), faint(format!(" {label}"))]);
-    }
-    Line::from(spans)
+    pairs(std::iter::once((total, "fds")).chain(kinds), width)
   }
 
   /// The divider above the list: `/ filter`, or the filter (with the cursor while typing), and
@@ -320,8 +348,9 @@ impl Info {
   }
 
   /// Draws the overlay over the process box `area`: `<name> <pid>` and `finder | copy` on top, the
-  /// counts line and the filter divider when there is room, the rows (paths cut by components) or
-  /// why there are none, and `i back | ?` on the bottom border (no hints while typing).
+  /// summary and counts lines and the filter divider when there is room, the rows (paths cut by
+  /// components) or why there are none, and `i back | ?` on the bottom border (no hints while
+  /// typing).
   pub(super) fn render(&mut self, f: &mut Frame, area: Rect, paused: bool) {
     f.render_widget(Clear, area);
     let name = vec![heading(self.proc.name.clone()), text(format!(" {}", self.proc.pid))];
@@ -331,7 +360,12 @@ impl Info {
     let titles = if self.typing || rows.is_empty() { titles } else { titles.right(actions()) };
 
     let mut list = draw_box(f, area, titles);
-    if self.files.is_ok() && list.height >= COUNTS_MIN_HEIGHT {
+    let height = list.height;
+    if self.files.is_ok() && height >= SUMMARY_MIN_HEIGHT {
+      f.render_widget(self.summary(usize::from(list.width)), list);
+      (list.y, list.height) = (list.y + 1, list.height - 1);
+    }
+    if self.files.is_ok() && height >= COUNTS_MIN_HEIGHT {
       f.render_widget(self.counts(&rows, usize::from(list.width)), list);
       (list.y, list.height) = (list.y + 1, list.height - 1);
     }
@@ -794,9 +828,10 @@ mod tests {
   #[test]
   fn files_list_by_directory_and_name_and_duplicates_collapse() {
     let (mut info, _fake) = chrome();
-    let buf = render(&mut info, 100, 16);
+    let buf = render(&mut info, 100, 17);
     let overlay = [
       "╭─ Google Chrome Helper (Renderer) 631 ──────────────────────────────────────────── finder | copy ─╮",
+      "│ 0.0% cpu  0K mem  12 threads  3h 05m up  launchd 1 parent                                        │",
       "│ 16 fds  5 files  3 dev  1 tcp  2 unix  4 pipes  1 kqueues                                        │",
       "├─ / filter ───────────────────────────────────────────────────────────────────────────────────────┤",
       "│ exe       /Applications/Google Chrome.app/…/Contents/MacOS/Google Chrome Helper (Renderer)       │",
@@ -817,9 +852,9 @@ mod tests {
     // `×N` faint like the type and the mode, the paths plain, the exe selected
     let cell = |x: u16, y: u16| (buf[(x, y)].fg, buf[(x, y)].modifier);
     let (plain, faint) = ((theme::TEXT, Modifier::empty()), (theme::TEXT, Modifier::DIM));
-    let x = overlay[8].chars().position(|c| c == '×').unwrap() as u16;
-    assert_eq!([cell(2, 8), cell(8, 8), cell(12, 8), cell(x, 8)], [faint, faint, plain, faint]);
-    assert_eq!(cell(2, 3), (theme::TEXT, Modifier::REVERSED));
+    let x = overlay[9].chars().position(|c| c == '×').unwrap() as u16;
+    assert_eq!([cell(2, 9), cell(8, 9), cell(12, 9), cell(x, 9)], [faint, faint, plain, faint]);
+    assert_eq!(cell(2, 4), (theme::TEXT, Modifier::REVERSED));
   }
 
   #[test]
@@ -858,7 +893,7 @@ mod tests {
     assert!(texts(&info).is_empty());
     press(&mut info, &fake, KeyCode::Char('f'));
     let wide = rows(&render(&mut info, 100, 16));
-    assert!(wide[1].starts_with("│ 16 fds  5 files "), "{}", wide[1]);
+    assert!(wide[2].starts_with("│ 16 fds  5 files "), "{}", wide[2]);
     let buf = render(&mut info, 14, 8);
     let shown = rows(&buf);
     assert!(shown[1].contains("/ …tches"), "{}", shown[1]);
@@ -874,8 +909,8 @@ mod tests {
     type_str(&mut info, &fake, "ruleset");
     let shown = rows(&render(&mut info, 100, 16));
     // 2 of the 16 descriptors listed; the kinds stay totals
-    assert!(shown[1].starts_with("│ 2/16 fds  5 files  3 dev "), "{}", shown[1]);
-    assert!(shown[3].ends_with("Ruleset Data  ×2  │") && shown[4].starts_with("│    "));
+    assert!(shown[2].starts_with("│ 2/16 fds  5 files  3 dev "), "{}", shown[2]);
+    assert!(shown[4].ends_with("Ruleset Data  ×2  │") && shown[5].starts_with("│    "));
   }
 
   #[test]
@@ -917,6 +952,26 @@ mod tests {
     let (plain, faint) = ((theme::TEXT, Modifier::empty()), (theme::TEXT, Modifier::DIM));
     assert_eq!([cell(2, 1), cell(5, 1), cell(10, 1), cell(12, 1)], [plain, faint, plain, faint]);
     assert_eq!([cell(0, 2).0, cell(20, 2).0, cell(39, 2).0], [theme::BORDER; 3]);
+  }
+
+  #[test]
+  fn the_summary_line_shows_above_the_counts_with_the_readings_there_are() {
+    let (mut info, fake) = chrome();
+    // it takes a row the list has to spare
+    assert!(rows(&render(&mut info, 100, 10))[1].starts_with("│ 16 fds "));
+    let (cpu_pct, mem_bytes, cpu_power_w, gpu_power_w) = (12.34, 512 << 20, Some(0.3), 0.04);
+    info.update_proc(&[ProcInfo { cpu_pct, mem_bytes, cpu_power_w, gpu_power_w, ..proc() }]);
+    let line = |info: &mut Info, width| rows(&render(info, width, 11)).swap_remove(1);
+    let full = "│ 12.3% cpu  512M mem  0.34W power  12 threads  3h 05m up  launchd 1 parent │";
+    assert_eq!(line(&mut info, 77), full);
+    let cut = "│ 12.3% cpu  512M mem  0.34W power  12 threads  3h 05m up                  │";
+    assert_eq!(line(&mut info, 76), cut);
+    assert!(rows(&render(&mut info, 77, 11))[2].starts_with("│ 16 fds "));
+
+    // gone while open: no summary of the last sample
+    fake.0.borrow_mut().files.clear();
+    info.refresh(&fake);
+    assert!(line(&mut info, 77).starts_with("├─ / filter "));
   }
 
   #[test]
@@ -965,27 +1020,27 @@ mod tests {
 
   #[test]
   fn a_scrollbar_on_the_right_border_shows_where_the_rows_on_screen_are() {
-    // the exe and 30 files, 8 rows on screen at 60x12
+    // the exe and 30 files, 8 rows on screen at 60x13
     let files = (0..30).map(|fd| file(fd, Kind::File, "r-", &format!("/tmp/{fd:02}"))).collect();
     let (mut info, fake) = info(Ok(files));
     let border = |info: &mut Info| {
-      let buf = render(info, 60, 12);
-      (0..12).map(|y| buf[(59, y)].symbol().to_string()).collect::<String>()
+      let buf = render(info, 60, 13);
+      (0..13).map(|y| buf[(59, y)].symbol().to_string()).collect::<String>()
     };
     // beside the list below the divider: `↑`, a track of 6 cells with a thumb of 2, `↓`
-    assert_eq!(border(&mut info), "╮│┤↑┃┃││││↓╯");
+    assert_eq!(border(&mut info), "╮││┤↑┃┃││││↓╯");
     // row 19 selected: rows 12 to 19 on screen, then the end
     (0..19).for_each(|_| assert!(press(&mut info, &fake, KeyCode::Down)));
-    assert_eq!(border(&mut info), "╮│┤↑││┃┃││↓╯");
+    assert_eq!(border(&mut info), "╮││┤↑││┃┃││↓╯");
     assert!(press(&mut info, &fake, KeyCode::End));
-    assert_eq!(border(&mut info), "╮│┤↑││││┃┃↓╯");
-    let buf = render(&mut info, 60, 12);
+    assert_eq!(border(&mut info), "╮││┤↑││││┃┃↓╯");
+    let buf = render(&mut info, 60, 13);
     let fg = |y: u16| buf[(59, y)].fg;
-    assert_eq!([fg(3), fg(8), fg(10)], [theme::BORDER, theme::TEXT, theme::BORDER]);
+    assert_eq!([fg(4), fg(9), fg(11)], [theme::BORDER, theme::TEXT, theme::BORDER]);
 
     // the 7 rows of `files()` fit
     let (mut info, _) = self::info(Ok(self::files()));
-    assert_eq!(border(&mut info), format!("╮│┤{}╯", "│".repeat(8)));
+    assert_eq!(border(&mut info), format!("╮││┤{}╯", "│".repeat(8)));
   }
 
   #[test]
@@ -1014,5 +1069,9 @@ mod tests {
     let info = Info::new(&ProcInfo { pid, started, ..proc() }, &LibcSys);
     let cwd = std::env::current_dir().unwrap().to_string_lossy().into_owned();
     assert_eq!(info.files.unwrap()[0], OpenFile { fd: None, kind: Kind::Cwd, text: cwd, mode: "" });
+    let details = info.details.unwrap();
+    let parent = details.parent.as_ref().unwrap();
+    assert!(details.threads > 0 && details.uptime < 86_400, "{details:?}");
+    assert!(parent.ends_with(&format!(" {}", std::os::unix::process::parent_id())), "{parent}");
   }
 }

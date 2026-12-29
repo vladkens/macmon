@@ -5,6 +5,7 @@
 use std::fmt;
 use std::io::{self, Write};
 use std::process::{self, Command, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
@@ -25,6 +26,16 @@ const CHOICES: [Button; 3] =
   [("Terminate", Some(libc::SIGTERM)), ("Force kill", Some(libc::SIGKILL)), ("Cancel", None)];
 const OK: [Button; 1] = [("OK", None)];
 
+/// What the info overlay reads of a process besides its sample.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Details {
+  pub(super) threads: i32,
+  /// Seconds since it started.
+  pub(super) uptime: u64,
+  /// `<name> <pid>`, only the pid when the parent's path isn't readable; `None` for `launchd`.
+  pub(super) parent: Option<String>,
+}
+
 /// System calls of the process actions (kill, info, reveal, copy), so tests can use a fake.
 pub(super) trait ProcSys: fmt::Debug {
   /// `kill(pid, sig)`; the errno when it fails.
@@ -34,6 +45,8 @@ pub(super) trait ProcSys: fmt::Debug {
   fn identity(&self, pid: i32) -> Option<(u64, u64)>;
   /// The working directory and open descriptors of `pid`; the errno when it can't be read.
   fn open_files(&self, pid: i32) -> Result<Vec<OpenFile>, i32>;
+  /// Threads, uptime and parent of `pid`; `None` when they can't be read.
+  fn details(&self, pid: i32) -> Option<Details>;
   /// The arguments of `pid` after `argv[0]`, joined by spaces; `None` when they can't be read.
   fn args(&self, pid: i32) -> Option<String>;
   /// `open -R path`: shows it in Finder.
@@ -59,6 +72,22 @@ impl ProcSys for LibcSys {
 
   fn open_files(&self, pid: i32) -> Result<Vec<OpenFile>, i32> {
     fds::open_files(pid)
+  }
+
+  fn details(&self, pid: i32) -> Option<Details> {
+    let info = procs::task_info(pid)?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let ppid = info.pbsd.pbi_ppid as i32;
+    let path = procs::exe_path(ppid).unwrap_or_default();
+    let parent = match procs::basename(&path) {
+      Some(name) => format!("{name} {ppid}"),
+      None => ppid.to_string(),
+    };
+    Some(Details {
+      threads: info.ptinfo.pti_threadnum,
+      uptime: now.saturating_sub(info.pbsd.pbi_start_tvsec),
+      parent: (ppid > 0).then_some(parent),
+    })
   }
 
   fn args(&self, pid: i32) -> Option<String> {
@@ -273,7 +302,7 @@ pub(super) mod tests {
   };
   use ratatui::style::Modifier;
 
-  use super::{Kill, LibcSys, ProcSys, theme};
+  use super::{Details, Kill, LibcSys, ProcSys, theme};
   use crate::fds::OpenFile;
   use crate::procs::{self, ProcInfo};
 
@@ -337,6 +366,11 @@ pub(super) mod tests {
 
     fn open_files(&self, pid: i32) -> Result<Vec<OpenFile>, i32> {
       self.0.borrow().files.get(&pid).cloned().unwrap_or(Err(libc::ESRCH))
+    }
+
+    fn details(&self, _pid: i32) -> Option<Details> {
+      let parent = Some("launchd 1".into());
+      Some(Details { threads: 12, uptime: 11_100, parent })
     }
 
     fn args(&self, pid: i32) -> Option<String> {

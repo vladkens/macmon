@@ -47,7 +47,7 @@ pub(super) fn os_version() -> String {
 
 /// Time since boot: `3d 04h 12m`, the days and hours only when there are any; two digits after
 /// the first number, so the width changes only with it.
-fn format_uptime(secs: u64) -> String {
+pub(super) fn format_uptime(secs: u64) -> String {
   let (days, hours, mins) = (secs / 86400, secs / 3600 % 24, secs / 60 % 60);
   match (days, hours) {
     (0, 0) => format!("{mins}m"),
