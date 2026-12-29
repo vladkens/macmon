@@ -2374,12 +2374,13 @@ mod tests {
     let (mut app, fake) = info_app();
     assert!(app.handle_key(key('i')).is_continue());
     assert!(app.handle_key(key(' ')).is_continue());
-    let before = proc_row(&render_buffer(&mut app, 200, 50), 1);
+    let lines = |app: &mut App| [1, 2].map(|y| proc_row(&render_buffer(app, 200, 50), y));
+    let before = lines(&mut app);
     fake.0.borrow_mut().files.get_mut(&631).unwrap().as_mut().unwrap().clear();
     let mut procs = varied_procs();
     procs[1].cpu_pct = 99.0;
     put_procs(&mut app, procs);
-    assert_eq!(proc_row(&render_buffer(&mut app, 200, 50), 1), before);
+    assert_eq!(lines(&mut app), before);
     let metrics = Metrics { sys_power: 42.0, ..test_metrics() };
     assert!(
       app
@@ -2393,7 +2394,7 @@ mod tests {
     assert!(app.handle_key(key('q')).is_continue());
     assert_eq!(app.proc_view.selected().unwrap().cpu_pct, 99.0);
     assert!(app.handle_key(key('i')).is_continue());
-    assert!(proc_row(&render_buffer(&mut app, 200, 50), 1).contains("0 fds"));
+    assert!(proc_row(&render_buffer(&mut app, 200, 50), 2).contains("0 fds"));
     assert!(app.handle_key(key('/')).is_continue());
     assert!(app.handle_key(key(' ')).is_continue());
     assert!(app.proc_view.paused, "Space in a filter is text");
@@ -2492,11 +2493,11 @@ mod tests {
     let title = proc_row(&buf, 0);
     assert!(title.starts_with("╭─ WindowServer 631 ───"), "{title}");
     assert!(title.ends_with("─ finder | copy ─╮"), "{title}");
-    assert!(proc_row(&buf, 1).starts_with("│ 1 fds  1 files "), "{}", proc_row(&buf, 1));
-    assert!(proc_row(&buf, 2).starts_with("├─ / filter ───"), "{}", proc_row(&buf, 2));
-    assert!(proc_row(&buf, 3).starts_with(&format!("│ exe       {WINDOW_SERVER} ")));
-    assert!(proc_row(&buf, 4).starts_with("│ cwd       / "), "{}", proc_row(&buf, 4));
-    assert!(proc_row(&buf, 5).starts_with("│ file  r-  /var/log/system.log "));
+    assert!(proc_row(&buf, 2).starts_with("│ 1 fds  1 files "), "{}", proc_row(&buf, 2));
+    assert!(proc_row(&buf, 3).starts_with("├─ / filter ───"), "{}", proc_row(&buf, 3));
+    assert!(proc_row(&buf, 4).starts_with(&format!("│ exe       {WINDOW_SERVER} ")));
+    assert!(proc_row(&buf, 5).starts_with("│ cwd       / "), "{}", proc_row(&buf, 5));
+    assert!(proc_row(&buf, 6).starts_with("│ file  r-  /var/log/system.log "));
     assert_eq!(proc_row(&buf, 29), format!("╰{} i back | ? ─╯", "─".repeat(185)));
 
     // it takes the keys of the list and the settings (`i` and `q` close it, `m` `o` `p` go on to
@@ -2508,8 +2509,8 @@ mod tests {
     let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
     assert_eq!(app.handle_key(ctrl_c), ControlFlow::Break(()));
     // the wheel moves its selection, not the list's; `e` reveals the selected file, `f` nothing
-    app.handle_mouse(mouse(MouseEventKind::ScrollDown, 100, PROC_Y + 5));
-    app.handle_mouse(mouse(MouseEventKind::ScrollDown, 100, PROC_Y + 5));
+    app.handle_mouse(mouse(MouseEventKind::ScrollDown, 100, PROC_Y + 6));
+    app.handle_mouse(mouse(MouseEventKind::ScrollDown, 100, PROC_Y + 6));
     assert!(app.handle_key(key('f')).is_continue() && fake.0.borrow().revealed.is_empty());
     assert!(app.handle_key(key('e')).is_continue());
     assert_eq!(fake.0.borrow().revealed, ["/var/log/system.log"]);
@@ -2523,8 +2524,8 @@ mod tests {
     put_procs(&mut app, procs);
     let buf = render_buffer(&mut app, 200, 50);
     assert!(proc_row(&buf, 0).starts_with("╭─ zsh 631 ─"), "{}", proc_row(&buf, 0));
-    assert!(proc_row(&buf, 1).starts_with("│ 2 fds  1 files  1 pipes "));
-    assert!(proc_row(&buf, 3).starts_with("│ exe       /bin/zsh "));
+    assert!(proc_row(&buf, 2).starts_with("│ 2 fds  1 files  1 pipes "));
+    assert!(proc_row(&buf, 4).starts_with("│ exe       /bin/zsh "));
     // focus loss ends filter input, Esc then closes it and the list has its keys back
     assert!(app.handle_key(key('/')).is_continue());
     assert!(app.handle_event(Event::FocusLost, &RwLock::new(TUI_MIN_MS)).is_continue());
@@ -2545,7 +2546,7 @@ mod tests {
     assert!(app.handle_key(key('i')).is_continue() && press(&mut app, KeyCode::Down).is_continue());
     let cwd_selected = |app: &mut App| {
       let buf = render_buffer(app, 200, 50);
-      buf[(2, PROC_Y + 4)].modifier.contains(Modifier::REVERSED)
+      buf[(2, PROC_Y + 5)].modifier.contains(Modifier::REVERSED)
     };
     assert!(cwd_selected(&mut app));
 
@@ -2555,7 +2556,7 @@ mod tests {
     assert!(row(&render_buffer(&mut app, 200, 50), 49).starts_with("╰─ copied ─"));
     assert!(app.handle_key(key('?')).is_continue());
     assert!(render_to_string(&mut app, 200, 50).contains("╭─ help ─"));
-    app.handle_mouse(mouse(MouseEventKind::ScrollDown, 100, PROC_Y + 5));
+    app.handle_mouse(mouse(MouseEventKind::ScrollDown, 100, PROC_Y + 6));
     assert!(press(&mut app, KeyCode::Esc).is_continue());
     assert!(!app.help && app.info.is_some() && cwd_selected(&mut app));
     assert!(!row(&render_buffer(&mut app, 200, 50), 49).contains("copied"));
@@ -2567,7 +2568,7 @@ mod tests {
     // typed into its filter `?` is text
     assert!(app.handle_key(key('/')).is_continue() && app.handle_key(key('?')).is_continue());
     assert!(!app.help);
-    assert!(proc_row(&render_buffer(&mut app, 200, 50), 2).starts_with("├─ / ?█ "));
+    assert!(proc_row(&render_buffer(&mut app, 200, 50), 3).starts_with("├─ / ?█ "));
   }
 
   #[test]
@@ -2578,10 +2579,10 @@ mod tests {
     // typed into its filter `q` is text
     assert!(app.handle_key(key('/')).is_continue() && app.handle_key(key('q')).is_continue());
     assert!(press(&mut app, KeyCode::Enter).is_continue());
-    assert!(row(&mut app, 2).starts_with("├─ / q ───"), "{}", row(&mut app, 2));
+    assert!(row(&mut app, 3).starts_with("├─ / q ───"), "{}", row(&mut app, 3));
     // then, as Esc, it clears the filter and closes the overlay
     assert!(app.handle_key(key('q')).is_continue());
-    assert!(row(&mut app, 2).starts_with("├─ / filter ───"), "{}", row(&mut app, 2));
+    assert!(row(&mut app, 3).starts_with("├─ / filter ───"), "{}", row(&mut app, 3));
     assert!(app.handle_key(key('q')).is_continue());
     assert!(app.info.is_none());
     assert!(row(&mut app, 0).starts_with("╭─ proc 3 ─"), "{}", row(&mut app, 0));

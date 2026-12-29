@@ -299,7 +299,7 @@ pub(crate) fn c_chars_to_string(chars: &[c_char]) -> String {
   String::from_utf8_lossy(&bytes).into_owned()
 }
 
-fn basename(path: &str) -> Option<&str> {
+pub(crate) fn basename(path: &str) -> Option<&str> {
   path.rsplit('/').next().filter(|name| !name.is_empty())
 }
 
@@ -324,6 +324,15 @@ pub(crate) fn bsd_info(pid: i32) -> Option<libc::proc_bsdinfo> {
   let size = mem::size_of::<libc::proc_bsdinfo>() as c_int;
   let ptr = &mut info as *mut libc::proc_bsdinfo as *mut c_void;
   let read = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, ptr, size) };
+  (read == size).then_some(info)
+}
+
+/// `PROC_PIDTASKALLINFO` of `pid`: `bsd_info` with the task's counters.
+pub(crate) fn task_info(pid: i32) -> Option<libc::proc_taskallinfo> {
+  let mut info: libc::proc_taskallinfo = unsafe { mem::zeroed() };
+  let size = mem::size_of::<libc::proc_taskallinfo>() as c_int;
+  let ptr = &mut info as *mut libc::proc_taskallinfo as *mut c_void;
+  let read = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTASKALLINFO, 0, ptr, size) };
   (read == size).then_some(info)
 }
 

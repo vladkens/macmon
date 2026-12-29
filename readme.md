@@ -93,7 +93,7 @@ When the TUI runs as root, preference changes apply only to that session and are
 
 Press `/` to filter the process list: commas separate alternatives, spaces combine words, `!` negates a word. For example `chrome, !helper`, `node mem:500m !user:root` or `app:safari`, which shows the Safari app with its helpers. A plain word looks in the name or pid. Keys take a number, above it or below it with `<`: `cpu:`, `gpu:`, `power:`, `mem:` (`k`, `m`, `g`) and `time:` (`s`, `m`, `h`, `d`); or text: `user:`, `path:`, `dir:` (the working directory), `cmd:` (the command line, of your own processes) and `app:` (the name of the `.app` the process or its responsible process runs from); or an exact local TCP or UDP port, of your own processes: `port:3000`. `Enter` keeps the filter, `Esc` puts back the one before; later `Esc` clears it.
 
-Press `Space` to pause the process list: rows keep their order while values update, new processes wait until you resume, and the files list of `i` stops updating. Press `f` to turn the filter off and on without losing its text.
+Press `Space` to pause the process list: rows keep their order while values update, new processes wait until you resume, and the info view of `i` stops updating. Press `f` to turn the filter off and on without losing its text.
 
 Press `o` for the options, such as graph or gauge, the update interval and the columns of the process list: they take the place of the list, under the live metrics. `APP` is off by default: the app a process belongs to, its own or the one macOS holds responsible for it, such as Safari for its WebKit helpers. If you chose the columns before DISK and NET existed, turn them on there.
 
